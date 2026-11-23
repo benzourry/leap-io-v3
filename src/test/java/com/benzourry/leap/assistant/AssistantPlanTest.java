@@ -155,6 +155,26 @@ class AssistantPlanTest {
     }
 
     @Test
+    void acceptsLookupAndLookupEntryActions() throws Exception {
+        ObjectNode out = sanitize("""
+                {"actions": [
+                  {"id": "countries", "kind": "create_lookup",
+                   "payload": {"name": "Countries", "sourceType": "db"}},
+                  {"id": "country", "kind": "add_lookup_entry",
+                   "payload": {"lookupRef": "$countries", "code": "my", "name": "Malaysia"}},
+                  {"id": "rename_country", "kind": "update_lookup_entry",
+                   "payload": {"lookupRef": "$countries", "entryRef": "$country",
+                               "patch": {"name": "Malaysia (MY)"}}},
+                  {"id": "delete_country", "kind": "delete_lookup_entry",
+                   "payload": {"lookupRef": "$countries", "entryRef": "$country"}}
+                ]}
+                """, false, 60);
+
+        assertEquals(4, out.path("actions").size());
+        assertTrue(out.path("actions").get(3).path("destructive").asBoolean());
+    }
+
+    @Test
     void acceptsCombinedScreensWithoutTemplateContentAndNormalizesTheAlias() throws Exception {
         ObjectNode out = sanitize("""
                 {"actions": [

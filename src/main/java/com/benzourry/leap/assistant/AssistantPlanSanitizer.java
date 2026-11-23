@@ -52,6 +52,11 @@ final class AssistantPlanSanitizer {
             "add_dataset_filter",
             "update_dataset_filter",
             "remove_dataset_filter",
+            "create_lookup",
+            "update_lookup",
+            "add_lookup_entry",
+            "update_lookup_entry",
+            "delete_lookup_entry",
             "create_dashboard",
             "add_chart",
             "create_screen",
@@ -78,12 +83,13 @@ final class AssistantPlanSanitizer {
     private static final Set<String> DESTRUCTIVE = Set.of(
             "remove_tab", "remove_item", "remove_section", "remove_tier", "remove_dataset_item",
             "remove_tier_action", "remove_dataset_action", "remove_dataset_filter",
+            "delete_lookup_entry",
             "remove_screen_action", "remove_screen", "remove_lambda", "remove_lambda_binding",
             "remove_email_template", "remove_navi_group", "remove_navi_item");
     private static final Set<String> PATCH_ACTIONS = Set.of(
             "update_tab", "update_form", "update_section", "update_item", "update_tier",
             "update_tier_action", "update_dataset_item", "update_dataset_action",
-            "update_dataset_filter", "update_screen_action", "update_lambda",
+            "update_dataset_filter", "update_lookup", "update_lookup_entry", "update_screen_action", "update_lambda",
             "update_email_template", "update_navi_group", "update_navi_item");
 
     // Matches <script>...</script> blocks, case-insensitive, including newlines
@@ -393,6 +399,15 @@ final class AssistantPlanSanitizer {
             case "update_dataset_filter":
             case "remove_dataset_filter":
                 return List.of("datasetRef", "filterRef");
+            case "create_lookup":
+                return List.of("name");
+            case "update_lookup":
+                return List.of("lookupRef");
+            case "add_lookup_entry":
+                return List.of("lookupRef", "code", "name");
+            case "update_lookup_entry":
+            case "delete_lookup_entry":
+                return List.of("lookupRef", "entryRef");
             case "create_dashboard":
                 return List.of("title");
             case "add_chart":

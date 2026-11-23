@@ -89,6 +89,22 @@ final class AssistantPrompts {
             kind: "update_dataset_filter" -> payload { "datasetRef": ref, "filterRef": ref,
                                                      "patch": { ...dataset filter properties... } }
             kind: "remove_dataset_filter" -> payload { "datasetRef": ref, "filterRef": ref }
+            kind: "create_lookup"     -> payload { "name": str, "description": str?, "accessList": [number]?,
+                                                   "shared": bool?, "dataEnabled": bool?,
+                                                   "sourceType": "db"|"rest"?, "proxyId": number?,
+                                                   "responseType": str?, "headers": str?, "method": str?,
+                                                   "endpoint": str?, "codeProp": str?, "descProp": str?,
+                                                   "extraProp": str?, "dataFields": str?, "jsonRoot": str?,
+                                                   "auth": bool?, "authFlow": str?, "clientId": str?,
+                                                   "clientSecret": str?, "tokenEndpoint": str?, "tokenTo": str?,
+                                                   "x": object? }
+            kind: "update_lookup"     -> payload { "lookupRef": ref, "patch": { ...lookup properties... } }
+            kind: "add_lookup_entry"  -> payload { "lookupRef": ref, "code": str, "name": str,
+                                                   "extra": str?, "data": object?, "enabled": 0|1?,
+                                                   "ordering": number? }
+            kind: "update_lookup_entry" -> payload { "lookupRef": ref, "entryRef": ref,
+                                                     "patch": { "code"?, "name"?, "extra"?, "data"?, "enabled"?, "ordering"? } }
+            kind: "delete_lookup_entry" -> payload { "lookupRef": ref, "entryRef": ref }
             kind: "create_dashboard"  -> payload { "title": str, "code": str?, "description": str?, "wide": bool? }
             kind: "add_chart"         -> payload { "dashboardRef": ref, "title": str, "type": str, "sourceType": "db"|"rest"?,
                                                    "formRef": ref?, "endpoint": str?, "fieldCode": [str]?, "fieldValue": [str]?,
@@ -173,10 +189,24 @@ final class AssistantPrompts {
                 and add_navi_item/update_navi_item/remove_navi_item.
                 Tier actions use add_tier_action/update_tier_action/remove_tier_action.
                 Dataset actions and allowed filters use their matching add/update/remove kinds.
+                Lookups use create_lookup/update_lookup. Lookup rows use
+                add_lookup_entry/update_lookup_entry/delete_lookup_entry. Always inspect the
+                selected or included lookup's entries before updating or deleting a row and use
+                a real entry id. Create lookup entries after their lookup step; use "$stepId"
+                as lookupRef when it was created earlier in the plan.
                 Screen action updates/deletes use update_screen_action/remove_screen_action.
                 Lambda JavaScript is authored in the "source" field and stored by the browser in data.f.
                 Lambda bindings must use CAPABILITIES.lambdaBindingTypes. Email templates are
                 assigned through form/tier mailer reference arrays or tier action mailerRefs.
+                Before authoring Lambda source, inspect CAPABILITIES.lambdaScriptingReference.
+                Every referenced symbol with a "binding" value requires that Lambda binding.
+                If it is missing from the selected Lambda's binds, emit add_lambda_binding for the
+                existing Lambda; for create_lambda include it in payload.binds. Do not invent
+                binding types. For lookup_<id> or dataset_<id>, use the matching binding and
+                sourceRef from APP CONTEXT. Symbols with no binding value are always available.
+                Check the actual selected Lambda binds before deciding. Do not claim that a binding
+                is available "in the runtime" when it is absent from binds, and do not emit a warning
+                instead of the executable add_lambda_binding step.
             5.  Never invent numeric ids. Reference only ids that appear in APP CONTEXT, or use a
                 dollar sign followed by the id of a step defined earlier in the same plan
                 (for example "$form_leave"). Never point at a step that comes later.
@@ -231,10 +261,21 @@ final class AssistantPrompts {
                 that should not change. If the creator explicitly names another screen, use that
                 screen's id instead. If the complete current template is truncated or unavailable,
                 do not replace it; explain the limitation in a warning.
+                If APP CONTEXT contains selectedLookupId, use that lookup for requests about
+                the lookup currently open in the editor unless another lookup is named.
+                Use real ids from that lookup's fullData.entries for update/delete entry actions.
                 If APP CONTEXT contains selectedDatasetId and the creator asks to change the
                 dataset currently open in the editor, use that id as datasetRef unless another
                 dataset is explicitly named.
             17. When generating screen DSL "content", NEVER invent custom template variables, JavaScript objects, or helper functions. Stick strictly to standard HTML and LEAP syntax like "$this$". CRITICAL REKA SYNTAX: The attribute for directives is literally just `$` (a single dollar sign) separated by a space. NEVER write `<x-if="...`, `<x-if="$="...`, or `<x-foreach="$="...`. You MUST write exactly `<x-if $="condition">` and `<x-foreach $="item of $this$.items">`. Crucially, `<x-else/>` and `<x-else-if $="..."/>` are self-closing tags and MUST be placed INSIDE the closing `</x-if>` tag (e.g., `<x-if $="cond"> ... <x-else/> ... </x-if>`).
+                For type "page", content renders one loaded entry: `{{ $.fieldCode }}` reads
+                screen.form.items, `{{ $prev$.fieldCode }}` reads screen.form.prev.items,
+                and `$go['actionId']`/`$popup['actionId']()` use screen.actions. For type
+                "list", content is already compiled once for each backing dataset entry.
+                Do not add an outer entry-list loop: in each content render, `$` is entry.data,
+                `$_` is the full entry, `$prev$` is entry.prev, `$$_` is entry.approval, and
+                `$go`/`$popup` are bound to that row's id. Valid field codes come from the
+                list screen's dataset.form.items and dataset.form.prev.items.
             """;
 
     private AssistantPrompts() {
@@ -322,10 +363,12 @@ final class AssistantPrompts {
         JsonNode selectedFormId = context == null ? null : context.get("selectedFormId");
         JsonNode selectedDatasetId = context == null ? null : context.get("selectedDatasetId");
         JsonNode selectedScreenId = context == null ? null : context.get("selectedScreenId");
+        JsonNode selectedLookupId = context == null ? null : context.get("selectedLookupId");
         JsonNode selectedLambdaId = context == null ? null : context.get("selectedLambdaId");
         JsonNode selectedEmailTemplateId = context == null ? null : context.get("selectedEmailTemplateId");
         JsonNode selectedDataset = selectedEntity(entities, "datasets", selectedDatasetId);
         JsonNode selectedScreen = selectedEntity(entities, "screens", selectedScreenId);
+        JsonNode selectedLookup = selectedEntity(entities, "lookups", selectedLookupId);
         JsonNode selectedLambda = selectedEntity(entities, "lambdas", selectedLambdaId);
         JsonNode selectedEmailTemplate = selectedEntity(
                 entities, "emailTemplates", selectedEmailTemplateId);
@@ -339,11 +382,13 @@ final class AssistantPrompts {
         if (entities != null && entities.isObject()
                 && ((selectedDatasetId != null && selectedDatasetId.canConvertToLong())
                 || (selectedScreenId != null && selectedScreenId.canConvertToLong())
+                || (selectedLookupId != null && selectedLookupId.canConvertToLong())
                 || (selectedLambdaId != null && selectedLambdaId.canConvertToLong())
                 || (selectedEmailTemplateId != null && selectedEmailTemplateId.canConvertToLong()))) {
             ObjectNode filteredEntities = (ObjectNode) entities.deepCopy();
             omitSelectedEntity(filteredEntities, "datasets", selectedDatasetId);
             omitSelectedEntity(filteredEntities, "screens", selectedScreenId);
+            omitSelectedEntity(filteredEntities, "lookups", selectedLookupId);
             omitSelectedEntity(filteredEntities, "lambdas", selectedLambdaId);
             omitSelectedEntity(filteredEntities, "emailTemplates", selectedEmailTemplateId);
             appEntities = filteredEntities;
@@ -378,6 +423,15 @@ final class AssistantPrompts {
             sb.append(selectedScreen == null
                     ? "(selected screen details are unavailable)\n"
                     : describe(selectedScreen, props.getMaxContextChars()) + '\n');
+        }
+        if (selectedLookupId != null && selectedLookupId.canConvertToLong()) {
+            sb.append("\n## SELECTED LOOKUP\n");
+            sb.append("The creator currently has lookup id ").append(selectedLookupId.asLong())
+                    .append(" open. Use this lookup for requests about the currently open lookup. "
+                            + "Its full configuration and up to 100 entries are included below.\n");
+            sb.append(selectedLookup == null
+                    ? "(selected lookup details are unavailable)\n"
+                    : describe(selectedLookup, props.getMaxContextChars()) + '\n');
         }
         if (selectedLambdaId != null && selectedLambdaId.canConvertToLong()) {
             sb.append("\n## SELECTED LAMBDA\n");
