@@ -24,9 +24,11 @@ import java.util.List;
 public class AssistantProfileController {
 
     private final AssistantProfileService profileService;
+    private final AssistantModelListService modelListService;
 
-    public AssistantProfileController(AssistantProfileService profileService) {
+    public AssistantProfileController(AssistantProfileService profileService, AssistantModelListService modelListService) {
         this.profileService = profileService;
+        this.modelListService = modelListService;
     }
 
     @GetMapping
@@ -38,6 +40,12 @@ public class AssistantProfileController {
     public AssistantDtos.ProfileResponse create(@CurrentUser UserPrincipal principal,
                                                @RequestBody AssistantDtos.ProfileRequest request) {
         return profileService.create(principal.getEmail(), request);
+    }
+
+    @PostMapping("/models")
+    public List<String> models(@CurrentUser UserPrincipal principal,
+                               @RequestBody AssistantDtos.ProfileModelsRequest request) {
+        return modelListService.list(profileService.modelLookupSettings(principal.getEmail(), request));
     }
 
     @PutMapping("/{id}")

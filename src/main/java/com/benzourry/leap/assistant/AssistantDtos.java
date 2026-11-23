@@ -47,6 +47,10 @@ public final class AssistantDtos {
                                  Integer maxActions) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ProfileModelsRequest(String apiBaseUrl, String apiKey, Long assistantId) {
+    }
+
     public record ProfileResponse(Long id,
                                   String name,
                                   String apiBaseUrl,

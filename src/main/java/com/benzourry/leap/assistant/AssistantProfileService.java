@@ -86,6 +86,31 @@ public class AssistantProfileService {
                 request.attachments());
     }
 
+    AssistantDtos.ModelSettings modelLookupSettings(String email, AssistantDtos.ProfileModelsRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Enter an API base URL and API key.");
+        }
+        String apiKey = request.apiKey() == null ? "" : request.apiKey().trim();
+        if (apiKey.isEmpty()) {
+            if (request.assistantId() == null) {
+                throw new IllegalArgumentException("Enter an API key to load models.");
+            }
+            AssistantProfile profile = ownedProfile(email, request.assistantId());
+            AssistantDtos.ModelSettings requested = modelFactory.normalize(
+                    new AssistantDtos.ModelSettings(request.apiBaseUrl(), "model", "validation-key"));
+            AssistantDtos.ModelSettings saved = modelFactory.normalize(
+                    new AssistantDtos.ModelSettings(profile.getApiBaseUrl(), "model", "validation-key"));
+            if (!requested.apiBaseUrl().equals(saved.apiBaseUrl())) {
+                throw new IllegalArgumentException("Enter an API key for the changed API base URL.");
+            }
+            apiKey = credentialCipher.decrypt(profile.getEncryptedApiKey());
+        }
+        if (apiKey.chars().anyMatch(character -> character < 33 || character > 126)) {
+            throw new IllegalArgumentException("The API key contains unsupported characters.");
+        }
+        return modelFactory.normalize(new AssistantDtos.ModelSettings(request.apiBaseUrl(), "model", apiKey));
+    }
+
     private void apply(AssistantProfile profile, AssistantDtos.ProfileRequest request, boolean creating) {
         if (request == null || request.name() == null || request.name().isBlank()
                 || request.name().trim().length() > 100) {

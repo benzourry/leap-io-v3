@@ -11,6 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
@@ -57,5 +58,40 @@ class AssistantProfileServiceTest {
                 () -> service.withProfile(request, "Other@example.com"));
 
         verify(repository).findByIdAndUserEmail(12L, "other@example.com");
+    }
+
+    @Test
+    void modelLookupUsesSavedKeyOnlyForTheOwnedProfileAndSameUrl() {
+        AssistantProfileRepository repository = mock(AssistantProfileRepository.class);
+        AssistantCredentialCipher cipher = new AssistantCredentialCipher("dGVzdC1zZWNyZXQ=");
+        AssistantProfileService service = new AssistantProfileService(repository, cipher, new AssistantModelFactory());
+        AssistantProfile profile = new AssistantProfile();
+        profile.setApiBaseUrl("https://api.openai.com/v1");
+        profile.setEncryptedApiKey(cipher.encrypt("saved-key"));
+        when(repository.findByIdAndUserEmail(12L, "creator@example.com"))
+                .thenReturn(java.util.Optional.of(profile));
+
+        AssistantDtos.ModelSettings settings = service.modelLookupSettings("Creator@example.com",
+                new AssistantDtos.ProfileModelsRequest("https://api.openai.com/v1/", "", 12L));
+        assertEquals("saved-key", settings.apiKey());
+        assertEquals("https://api.openai.com/v1", settings.apiBaseUrl());
+        assertThrows(IllegalArgumentException.class, () -> service.modelLookupSettings("creator@example.com",
+                new AssistantDtos.ProfileModelsRequest("https://other.example/v1", "", 12L)));
+        assertThrows(ResponseStatusException.class, () -> service.modelLookupSettings("other@example.com",
+                new AssistantDtos.ProfileModelsRequest("https://api.openai.com/v1", "", 12L)));
+    }
+
+    @Test
+    void modelLookupAllowsAnEnteredKeyForANewProvider() {
+        AssistantProfileService service = new AssistantProfileService(mock(AssistantProfileRepository.class),
+                new AssistantCredentialCipher("dGVzdC1zZWNyZXQ="), new AssistantModelFactory());
+        AssistantDtos.ModelSettings settings = service.modelLookupSettings("creator@example.com",
+                new AssistantDtos.ProfileModelsRequest("https://other.example/v1", "new-key", 12L));
+        assertEquals("new-key", settings.apiKey());
+        assertEquals("https://other.example/v1", settings.apiBaseUrl());
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> service.modelLookupSettings(
+                "creator@example.com", new AssistantDtos.ProfileModelsRequest(
+                        "https://other.example/v1", "secret\ninvalid", null)));
+        assertFalse(error.getMessage().contains("secret"));
     }
 }
