@@ -458,7 +458,12 @@ public class LambdaService {
                     .map(LambdaBind::getId)
                     .filter(Objects::nonNull)
                     .collect(Collectors.toSet());
-            lambda.setEmail(existing.getEmail());
+
+            // Only keep existing email if the payload didn't provide a new one
+            if (lambda.getEmail() == null || lambda.getEmail().isBlank()) {
+                lambda.setEmail(existing.getEmail());
+            }
+
             for (LambdaBind binding : lambda.getBinds()) {
                 if (binding.getId() != null && !existingBindingIds.contains(binding.getId())) {
                     throw new IllegalArgumentException(
@@ -476,6 +481,7 @@ public class LambdaService {
         }
         return lambdaRepository.save(lambda);
     }
+
 
     public void removeLambda(Long id) {
         scriptSourceCache.invalidate(id);
