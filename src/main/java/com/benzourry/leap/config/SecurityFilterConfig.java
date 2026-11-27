@@ -1,7 +1,7 @@
 package com.benzourry.leap.config;
 
-//import com.benzourry.leap.CustomRequestEntityConverter;
-
+import com.benzourry.leap.model.DynamicOauth2Provider;
+import com.benzourry.leap.repository.DynamicOauth2ProviderRepository;
 import com.benzourry.leap.security.*;
 import com.benzourry.leap.security.oauth2.CustomOAuth2UserService;
 import com.benzourry.leap.security.oauth2.HttpCookieOAuth2AuthorizationRequestRepository;
@@ -31,6 +31,7 @@ import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCo
 import org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.endpoint.DefaultMapOAuth2AccessTokenResponseConverter;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AccessTokenResponse;
@@ -41,12 +42,14 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.HtmlUtils;
+import org.springframework.web.util.UriUtils;
 
 import java.io.IOException;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 @Configuration
 @EnableWebSecurity
@@ -65,6 +68,10 @@ public class SecurityFilterConfig {
 
     private final ImpersonationFilter impersonationFilter;
 
+    private final DynamicOauth2ProviderRepository dynamicOauth2ProviderRepository;
+
+    private static final String AUTHORIZE_PATH = "/oauth2/authorize/";
+
     public SecurityFilterConfig(CustomUserDetailsService customUserDetailsService,
                                 CustomOAuth2UserService customOAuth2UserService,
                                 ClientRegistrationRepository clientRegistrationRepository,
@@ -72,7 +79,7 @@ public class SecurityFilterConfig {
                                 OAuth2AuthenticationFailureHandler oAuth2AuthenticationFailureHandler,
                                 ApiKeyAuthFilter authFilter,
                                 ImpersonationFilter impersonationFilter,
-                                HttpCookieOAuth2AuthorizationRequestRepository httpCookieOAuth2AuthorizationRequestRepository) {
+                                DynamicOauth2ProviderRepository dynamicOauth2ProviderRepository) {
         this.customUserDetailsService = customUserDetailsService;
         this.customOAuth2UserService = customOAuth2UserService;
         this.clientRegistrationRepository = clientRegistrationRepository;
@@ -80,6 +87,7 @@ public class SecurityFilterConfig {
         this.oAuth2AuthenticationFailureHandler = oAuth2AuthenticationFailureHandler;
         this.authFilter = authFilter;
         this.impersonationFilter = impersonationFilter;
+        this.dynamicOauth2ProviderRepository = dynamicOauth2ProviderRepository;
     }
 
     @Bean
@@ -98,30 +106,9 @@ public class SecurityFilterConfig {
         CustomAuthorizationRequestResolver resolver = new CustomAuthorizationRequestResolver(this.clientRegistrationRepository);
         HttpCookieOAuth2AuthorizationRequestRepository cookieRepo = cookieAuthorizationRequestRepository();
 
-        // --- NEW: Lightweight custom filter for SarawakID POST logic ---
-        OncePerRequestFilter sarawakIdPostFilter = new OncePerRequestFilter() {
-            @Override
-            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
-                    throws ServletException, IOException {
-
-                // If the user is trying to log in specifically with SarawakID
-                if (request.getRequestURI().endsWith("/sarawakid")) {
-                    OAuth2AuthorizationRequest authRequest = resolver.resolve(request);
-                    if (authRequest != null) {
-                        // Save the request in the cookie (crucial for OAuth2 state validation)
-                        cookieRepo.saveAuthorizationRequest(authRequest, request, response);
-
-                        // Output the auto-submitting POST form
-                        String url = authRequest.getAuthorizationRequestUri();
-                        response.setContentType("text/html;charset=UTF-8");
-                        response.getWriter().write(buildAutoPostFormHtml(url));
-                        return; // Stop the filter chain here, response is already committed
-                    }
-                }
-                // For all other requests (or other providers), proceed normally
-                filterChain.doFilter(request, response);
-            }
-        };
+        // Renders a POST form instead of redirecting for providers flagged with authorizationMethod=POST
+        PostAuthorizationRequestFilter postAuthorizationFilter = new PostAuthorizationRequestFilter(
+                resolver, cookieRepo, dynamicOauth2ProviderRepository);
 
         http
                 .cors(Customizer.withDefaults())
@@ -197,12 +184,12 @@ public class SecurityFilterConfig {
                         .logoutSuccessHandler(new LogoutSuccessHandler(HttpStatus.OK))
                 );
 
-        // --- NEW: Insert our custom filter before the default Spring Security redirect filter ---
-        http.addFilterBefore(sarawakIdPostFilter, OAuth2AuthorizationRequestRedirectFilter.class);
+        // Must run before Spring's redirect filter, which would otherwise issue a 302 for providers we handle
+        http.addFilterBefore(postAuthorizationFilter, OAuth2AuthorizationRequestRedirectFilter.class);
 
         http.addFilterBefore(tokenAuthenticationFilter(), UsernamePasswordAuthenticationFilter.class);
         http.addFilterBefore(authFilter, UsernamePasswordAuthenticationFilter.class);
-        // 3. NEW: Intercepts the fully authenticated user and swaps the context if impersonation headers exist
+        // Intercepts the fully authenticated user and swaps the context if impersonation headers exist
         http.addFilterAfter(impersonationFilter, TokenAuthenticationFilter.class);
 
         return http.build();
@@ -241,31 +228,118 @@ public class SecurityFilterConfig {
         return new BCryptPasswordEncoder();
     }
 
-    private String buildAutoPostFormHtml(String fullUrl) {
-        String[] parts = fullUrl.split("\\?");
-        String actionUrl = parts[0];
+    /**
+     * Extracts the registration id from {@code /oauth2/authorize/{registrationId}}, ignoring the
+     * context path and anything deeper (e.g. derived API paths that merely end with a provider name).
+     */
+    private static String resolveRegistrationId(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) {
+            path = path.substring(contextPath.length());
+        }
+        if (!path.startsWith(AUTHORIZE_PATH)) {
+            return null;
+        }
+        String registrationId = path.substring(AUTHORIZE_PATH.length());
+        return registrationId.isEmpty() || registrationId.contains("/") ? null : registrationId;
+    }
+
+    private static String buildAutoPostFormHtml(String authorizationRequestUri, String providerName) {
+        int queryIndex = authorizationRequestUri.indexOf('?');
+        String actionUrl = queryIndex > -1 ? authorizationRequestUri.substring(0, queryIndex) : authorizationRequestUri;
+        String query = queryIndex > -1 ? authorizationRequestUri.substring(queryIndex + 1) : "";
+
         StringBuilder inputs = new StringBuilder();
-
-        if (parts.length > 1) {
-            String[] params = parts[1].split("&");
-            for (String param : params) {
-                String[] kv = param.split("=", 2);
-                String key = kv[0];
-                String value = kv.length > 1 ? kv[1] : "";
-
-                String decodedValue = URLDecoder.decode(value, StandardCharsets.UTF_8);
-                inputs.append(String.format("         <input type=\"hidden\" name=\"%s\" value=\"%s\" />\n", key, decodedValue));
+        for (String param : query.split("&")) {
+            if (param.isBlank()) {
+                continue;
             }
+            int eqIndex = param.indexOf('=');
+            String key = eqIndex > -1 ? param.substring(0, eqIndex) : param;
+            String value = eqIndex > -1 ? param.substring(eqIndex + 1) : "";
+
+            inputs.append("         <input type=\"hidden\" name=\"")
+                    .append(HtmlUtils.htmlEscape(decodeQueryComponent(key)))
+                    .append("\" value=\"")
+                    .append(HtmlUtils.htmlEscape(decodeQueryComponent(value)))
+                    .append("\" />\n");
         }
 
-        return String.format("""
-            <html>
-               <body onload="document.forms[0].submit()">
-                  <p>Redirecting to SarawakID...</p>
-                  <form method="POST" action="%s">
-            %s      </form>
-               </body>
-            </html>
-            """, actionUrl, inputs.toString());
+        return "<html>\n"
+                + "   <body onload=\"document.forms[0].submit()\">\n"
+                + "      <p>Redirecting to " + HtmlUtils.htmlEscape(providerName) + "...</p>\n"
+                + "      <form method=\"POST\" action=\"" + HtmlUtils.htmlEscape(actionUrl) + "\">\n"
+                + inputs
+                + "      </form>\n"
+                + "   </body>\n"
+                + "</html>";
+    }
+
+    // UriUtils.decode keeps '+' intact (unlike URLDecoder) and tolerates malformed input
+    private static String decodeQueryComponent(String encoded) {
+        try {
+            return UriUtils.decode(encoded, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ex) {
+            return encoded;
+        }
+    }
+
+    /**
+     * Renders an auto-submitting form instead of Spring's default redirect when the provider
+     * requires the authorization request to be POSTed (database flag, or the legacy sarawakid provider).
+     */
+    private static final class PostAuthorizationRequestFilter extends OncePerRequestFilter {
+
+        private final OAuth2AuthorizationRequestResolver authorizationRequestResolver;
+        private final HttpCookieOAuth2AuthorizationRequestRepository authorizationRequestRepository;
+        private final DynamicOauth2ProviderRepository providerRepository;
+
+        private PostAuthorizationRequestFilter(OAuth2AuthorizationRequestResolver authorizationRequestResolver,
+                                               HttpCookieOAuth2AuthorizationRequestRepository authorizationRequestRepository,
+                                               DynamicOauth2ProviderRepository providerRepository) {
+            this.authorizationRequestResolver = authorizationRequestResolver;
+            this.authorizationRequestRepository = authorizationRequestRepository;
+            this.providerRepository = providerRepository;
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+                throws ServletException, IOException {
+
+            String registrationId = resolveRegistrationId(request);
+            if (registrationId == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+
+            // sarawakid is configured via application properties, so it is not in the provider table
+            Optional<DynamicOauth2Provider> provider = providerRepository.findByRegistrationId(registrationId);
+            boolean requiresPost = "sarawakid".equalsIgnoreCase(registrationId)
+                    || provider.map(p -> "POST".equalsIgnoreCase(p.getAuthorizationMethod())).orElse(false);
+            if (!requiresPost) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+
+            OAuth2AuthorizationRequest authorizationRequest = authorizationRequestResolver.resolve(request);
+            if (authorizationRequest == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+
+            // Save the request in the cookie (crucial for OAuth2 state validation)
+            authorizationRequestRepository.saveAuthorizationRequest(authorizationRequest, request, response);
+
+            String providerName = provider
+                    .map(DynamicOauth2Provider::getClientName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .orElse(registrationId);
+
+            response.setContentType("text/html;charset=UTF-8");
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.getWriter().write(buildAutoPostFormHtml(
+                    authorizationRequest.getAuthorizationRequestUri(), providerName));
+        }
     }
 }

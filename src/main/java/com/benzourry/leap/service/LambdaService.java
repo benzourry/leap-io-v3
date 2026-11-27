@@ -37,7 +37,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -89,7 +88,6 @@ public class LambdaService {
     private final ObjectMapper MAPPER;
     private final LambdaService self;
 
-    //    instance.scheduler.enabled
     @org.springframework.beans.factory.annotation.Value("${instance.scheduler.enabled:true}")
     boolean schedulerEnabled;
 
@@ -123,14 +121,9 @@ public class LambdaService {
         this.HTTP_CLIENT = HTTP_CLIENT;
 
         this.globalHttpBindings = initHttpBindings();
-
         this.globalIoBindings = initIoBindings();
-
         this.globalUtilBindings = initUtilBindings();
-
         this.globalPdfBindings = initPdfBindings();
-
-
     }
 
     private Map<String, Object> initHttpBindings() {
@@ -144,7 +137,6 @@ public class LambdaService {
 
                 HttpResponse<String> response = HTTP_CLIENT.send(httpGet, HttpResponse.BodyHandlers.ofString());
 
-                // 4. Handle Errors (Standardized Logic)
                 int status = response.statusCode();
                 if (status >= 400) {
                     String rawBody = response.body();
@@ -157,17 +149,16 @@ public class LambdaService {
                 }
 
                 return response;
-            }catch (UpstreamServerErrorException e) {
+            } catch (UpstreamServerErrorException e) {
                 throw e;
             } catch (IOException e) {
                 throw new RuntimeException("Network error during GET [" + url + "]: " + e.getMessage(), e);
             } catch (URISyntaxException e) {
                 throw new RuntimeException("Invalid URL provided: " + url, e);
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // Restore interrupt status
+                Thread.currentThread().interrupt();
                 throw new IllegalStateException("Request interrupted for URL: " + url, e);
             } catch (Exception e) {
-                // Final fallback for unexpected logic errors (NPE, etc)
                 throw new RuntimeException("Unexpected error during GET [" + url + "]: " + e.getMessage(), e);
             }
         };
@@ -175,20 +166,12 @@ public class LambdaService {
         BiFunction<String, Map<String, Map<String, Object>>, HttpResponse> _getNew = (url, payload) -> {
             try {
                 var httpGet = HttpRequest.newBuilder().uri(new URI(url)).GET();
-                Map<String, Object> headers = payload!=null ? payload.get("headers") : null;
-
-//                boolean redirect = Optional.ofNullable(payload)
-//                                .map(p -> p.get("options"))
-//                                .map(o -> o.get("redirect"))
-//                                .map(Boolean.class::cast)
-//                                .orElse(false);
+                Map<String, Object> headers = payload != null ? payload.get("headers") : null;
 
                 if (headers != null) headers.forEach((k, v) -> httpGet.header(k, v.toString()));
 
                 HttpResponse<String> response = HTTP_CLIENT.send(httpGet.build(), HttpResponse.BodyHandlers.ofString());
 
-
-                // 4. Handle Errors (Standardized Logic)
                 int status = response.statusCode();
                 if (status >= 400) {
                     String rawBody = response.body();
@@ -202,17 +185,16 @@ public class LambdaService {
 
                 return response;
 
-            }catch (UpstreamServerErrorException e) {
+            } catch (UpstreamServerErrorException e) {
                 throw e;
             } catch (IOException e) {
                 throw new RuntimeException("Network error during GET [" + url + "]: " + e.getMessage(), e);
             } catch (URISyntaxException e) {
                 throw new RuntimeException("Invalid URL provided: " + url, e);
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // Restore interrupt status
+                Thread.currentThread().interrupt();
                 throw new IllegalStateException("Request interrupted for URL: " + url, e);
             } catch (Exception e) {
-                // Final fallback for unexpected logic errors (NPE, etc)
                 throw new RuntimeException("Unexpected error during GET [" + url + "]: " + e.getMessage(), e);
             }
         };
@@ -233,7 +215,6 @@ public class LambdaService {
 
                 HttpResponse<String> response = HTTP_CLIENT.send(httpPost, HttpResponse.BodyHandlers.ofString());
 
-                // 4. Handle Errors (Standardized Logic)
                 int status = response.statusCode();
                 if (status >= 400) {
                     String rawBody = response.body();
@@ -246,17 +227,16 @@ public class LambdaService {
                 }
 
                 return response;
-            }catch (UpstreamServerErrorException e) {
+            } catch (UpstreamServerErrorException e) {
                 throw e;
             } catch (IOException e) {
-                throw new RuntimeException("Network error during GET [" + url + "]: " + e.getMessage(), e);
+                throw new RuntimeException("Network error during POST [" + url + "]: " + e.getMessage(), e);
             } catch (URISyntaxException e) {
                 throw new RuntimeException("Invalid URL provided: " + url, e);
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // Restore interrupt status
+                Thread.currentThread().interrupt();
                 throw new IllegalStateException("Request interrupted for URL: " + url, e);
             } catch (Exception e) {
-                // Final fallback for unexpected logic errors (NPE, etc)
                 throw new RuntimeException("Unexpected error during POST [" + url + "]: " + e.getMessage(), e);
             }
         };
@@ -284,7 +264,6 @@ public class LambdaService {
 
                 HttpResponse<String> response = HTTP_CLIENT.send(httpPost.build(), HttpResponse.BodyHandlers.ofString());
 
-                // 4. Handle Errors (Standardized Logic)
                 int status = response.statusCode();
                 if (status >= 400) {
                     String rawBody = response.body();
@@ -298,43 +277,62 @@ public class LambdaService {
 
                 return response;
 
-
-            }catch (UpstreamServerErrorException e) {
+            } catch (UpstreamServerErrorException e) {
                 throw e;
             } catch (IOException e) {
-                throw new RuntimeException("Network error during GET [" + url + "]: " + e.getMessage(), e);
+                throw new RuntimeException("Network error during POST [" + url + "]: " + e.getMessage(), e);
             } catch (URISyntaxException e) {
                 throw new RuntimeException("Invalid URL provided: " + url, e);
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // Restore interrupt status
+                Thread.currentThread().interrupt();
                 throw new IllegalStateException("Request interrupted for URL: " + url, e);
             } catch (Exception e) {
-                // Final fallback for unexpected logic errors (NPE, etc)
                 throw new RuntimeException("Unexpected error during POST [" + url + "]: " + e.getMessage(), e);
             }
         };
-        return Map.of("GETo", _get,
+
+        return Map.of(
+                "GETo", _get,
                 "GET", _getNew,
                 "POSTo", _post,
-                "POST", _postNew);
+                "POST", _postNew
+        );
     }
 
-    // Optimized IO bindings initialization
+    // Hardened IO bindings initialization with path-traversal protection
     private Map<String, Object> initIoBindings() {
-        String destStr = Constant.UPLOAD_ROOT_DIR + "/attachment/";
+        Path baseDir = Paths.get(Constant.UPLOAD_ROOT_DIR, "attachment").toAbsolutePath().normalize();
+        Path tmpDir = Paths.get(Constant.UPLOAD_ROOT_DIR, "tmp").toAbsolutePath().normalize();
+
+        BiFunction<Path, String, Path> resolveSafePath = (root, relPath) -> {
+            if (relPath == null || relPath.isBlank()) {
+                throw new IllegalArgumentException("Filename cannot be null or blank");
+            }
+            if (relPath.indexOf('\0') >= 0) {
+                throw new SecurityException("Null byte detected in filename");
+            }
+            Path resolved = root.resolve(relPath).toAbsolutePath().normalize();
+            if (!resolved.startsWith(root)) {
+                throw new SecurityException("Access denied: Path traversal attempt detected for [" + relPath + "]");
+            }
+            return resolved;
+        };
 
         Function<String, Path> _path = (filename) -> {
-            EntryAttachment entryAttachment = entryAttachmentRepository.findFirstByFileUrl(filename);
-            String pathStr = destStr;
-            if (entryAttachment != null && entryAttachment.getBucketId() != null) {
-                pathStr = destStr + "bucket-" + entryAttachment.getBucketId() + "/";
+            if (filename == null || filename.isBlank()) {
+                throw new IllegalArgumentException("Filename cannot be null or blank");
             }
-            return Paths.get(pathStr + filename);
+            EntryAttachment entryAttachment = entryAttachmentRepository.findFirstByFileUrl(filename);
+            Path targetRoot = baseDir;
+            if (entryAttachment != null && entryAttachment.getBucketId() != null) {
+                targetRoot = resolveSafePath.apply(baseDir, "bucket-" + entryAttachment.getBucketId());
+            }
+            return resolveSafePath.apply(targetRoot, filename);
         };
 
         BiFunction<String, String, Path> _write = (content, filename) -> {
             try {
-                Path path = Paths.get(destStr + filename);
+                Path path = resolveSafePath.apply(baseDir, filename);
                 Files.createDirectories(path.getParent());
                 return Files.writeString(path, content, StandardCharsets.UTF_8);
             } catch (IOException ex) {
@@ -344,7 +342,8 @@ public class LambdaService {
 
         Function<String, String> _read = (filename) -> {
             try {
-                return Files.readString(Paths.get(destStr + filename), StandardCharsets.UTF_8);
+                Path path = resolveSafePath.apply(baseDir, filename);
+                return Files.readString(path, StandardCharsets.UTF_8);
             } catch (IOException e) {
                 throw new RuntimeException("Failed to read file: " + e.getMessage(), e);
             }
@@ -354,23 +353,38 @@ public class LambdaService {
                 bucketRepository.findPathByBucketId(bucketId.longValue());
 
         Function<List<String>, String> _zip = (fileList) -> {
-            File dir = new File(Constant.UPLOAD_ROOT_DIR + "/tmp/");
-            dir.mkdirs();
-            String filename = System.currentTimeMillis() + ".zip";
-            String zipFile = Constant.UPLOAD_ROOT_DIR + "/tmp/" + filename;
+            try {
+                Files.createDirectories(tmpDir);
+            } catch (IOException e) {
+                throw new RuntimeException("Failed to create tmp directory: " + e.getMessage(), e);
+            }
 
-            try (FileOutputStream fos = new FileOutputStream(zipFile);
+            String filename = System.currentTimeMillis() + ".zip";
+            Path zipPath = resolveSafePath.apply(tmpDir, filename);
+
+            try (OutputStream fos = Files.newOutputStream(zipPath);
                  ZipOutputStream zos = new ZipOutputStream(fos)) {
 
-                byte[] buffer = new byte[8192]; // Increased buffer size
+                byte[] buffer = new byte[8192];
+                Set<String> addedNames = new HashSet<>();
+
                 for (String file : fileList) {
                     Path filePath = _path.apply(file);
-                    if (filePath == null || !Files.exists(filePath)) {
+                    if (!Files.exists(filePath) || Files.isSymbolicLink(filePath)) {
                         continue;
                     }
+                    Path realPath = filePath.toRealPath();
+                    if (!realPath.startsWith(baseDir)) {
+                        throw new SecurityException("Access denied: Symlink points outside allowed directory");
+                    }
 
-                    try (FileInputStream fis = new FileInputStream(filePath.toFile())) {
-                        zos.putNextEntry(new ZipEntry(filePath.getFileName().toString()));
+                    String entryName = realPath.getFileName().toString();
+                    if (!addedNames.add(entryName)) {
+                        entryName = System.currentTimeMillis() + "_" + entryName;
+                    }
+
+                    try (InputStream fis = Files.newInputStream(realPath)) {
+                        zos.putNextEntry(new ZipEntry(entryName));
                         int length;
                         while ((length = fis.read(buffer)) > 0) {
                             zos.write(buffer, 0, length);
@@ -411,9 +425,7 @@ public class LambdaService {
 
         Function<String, XSSFWorkbook> _readExcel = (filePath) -> {
             try {
-                Path path = globalIoBindings.containsKey("path")
-                        ? ((Function<String, Path>) globalIoBindings.get("path")).apply(filePath)
-                        : Paths.get(Constant.UPLOAD_ROOT_DIR + "/attachment/" + filePath);
+                Path path = ((Function<String, Path>) globalIoBindings.get("path")).apply(filePath);
                 return new XSSFWorkbook(path.toFile());
             } catch (IOException | InvalidFormatException e) {
                 throw new RuntimeException("Failed to read Excel file: " + e.getMessage(), e);
@@ -459,7 +471,6 @@ public class LambdaService {
                     .filter(Objects::nonNull)
                     .collect(Collectors.toSet());
 
-            // Only keep existing email if the payload didn't provide a new one
             if (lambda.getEmail() == null || lambda.getEmail().isBlank()) {
                 lambda.setEmail(existing.getEmail());
             }
@@ -481,7 +492,6 @@ public class LambdaService {
         }
         return lambdaRepository.save(lambda);
     }
-
 
     public void removeLambda(Long id) {
         scriptSourceCache.invalidate(id);
@@ -507,7 +517,6 @@ public class LambdaService {
         return CompletableFuture.completedFuture(self.execLambda(id, null, req, res, out, userPrincipal));
     }
 
-    //    @Async("asyncExec")
     public Map<String, Object> stream(Long id, HttpServletRequest req, HttpServletResponse res, OutputStream out, UserPrincipal userPrincipal) throws ScriptException {
         return self.execLambda(id, null, req, res, out, userPrincipal);
     }
@@ -519,7 +528,6 @@ public class LambdaService {
         String name = userPrincipal == null ? null : userPrincipal.getName();
         boolean isPublic = l.isPublicAccess();
         if (name == null && !isPublic) {
-            // access to private lambda from public endpoint is not allowed
             TenantLogger.error(l.getApp().getId(), "lambda", l.getId(), "Private Lambda: Access to private lambda without authentication is not allowed");
             throw new OAuth2AuthenticationProcessingException("Private Lambda: Access to private lambda without authentication is not allowed");
         } else {
@@ -540,42 +548,36 @@ public class LambdaService {
             throw new IllegalStateException("Failed to load dayjs.min.js from classpath", e);
         }
 
-        // --- FIXED: WARMUP GRAALVM TO FIX TOMCAT THREAD/SPI ISSUES ---
+        // Warmup GraalVM to fix Tomcat thread/SPI issues
         logger.info("Warming up GraalVM JS engine...");
         try (Context warmupCtx = Context.newBuilder("js")
                 .engine(SHARED_GRAAL_ENGINE)
                 .hostClassLoader(this.getClass().getClassLoader())
                 // CRITICAL: These rules must EXACTLY match execLambda
-                .allowHostClassLookup(name -> name != null && (
-                        name.startsWith("java.") ||
-                                name.startsWith("com.benzourry.leap.")
-                ))
+                .allowHostClassLookup(LambdaService::isAllowedHostClass)
                 .allowHostAccess(HOST_ACCESS)
-                .allowAllAccess(true)
+                .allowIO(false)
+                .allowCreateProcess(false)
+                .allowNativeAccess(false)
                 .build()) {
 
-            warmupCtx.eval("js", "1+1"); // Forces Truffle initialization immediately
+            warmupCtx.eval("js", "1+1");
             logger.info("GraalVM JS engine warmed up successfully.");
 
         } catch (Exception e) {
             logger.error("Failed to warmup GraalVM", e);
         }
-        // -----------------------------------------------------------
     }
 
     @PreDestroy
     public void cleanup() {
         logger.info("Cleaning up LambdaService resources...");
 
-        // Clear caches
         if (scriptSourceCache != null) scriptSourceCache.invalidateAll();
-
-        // Close GraalVM engine
         if (SHARED_GRAAL_ENGINE != null) SHARED_GRAAL_ENGINE.close();
 
         logger.info("LambdaService cleanup completed");
     }
-
 
     private final HttpClient HTTP_CLIENT;
     private final Map<String, Object> globalHttpBindings;
@@ -599,16 +601,65 @@ public class LambdaService {
         });
     }
 
+    // Denylist of dangerous host classes and packages
+    private static final Set<String> BLOCKED_CLASSES = Set.of(
+            "java.lang.ProcessBuilder",
+            "java.lang.Process",
+            "java.lang.Runtime",
+            "java.lang.System",
+            "java.lang.Class",
+            "java.lang.ClassLoader",
+            "java.lang.Thread",
+            "java.lang.ThreadGroup",
+            "java.lang.SecurityManager"
+    );
+
+    private static final List<String> BLOCKED_PREFIXES = List.of(
+            "java.lang.reflect.",
+            "java.lang.invoke.",
+            "java.lang.instrument.",
+            "java.lang.management.",
+            "javax.script.",
+            "java.nio.file.",
+            "java.nio.channels.",
+            "java.io.File",
+            "java.io.RandomAccessFile",
+            "java.io.PrintWriter",
+            "java.io.PrintStream"
+    );
+
+    private static boolean isAllowedHostClass(String name) {
+        if (name == null) return false;
+        if (BLOCKED_CLASSES.contains(name)) return false;
+        for (String prefix : BLOCKED_PREFIXES) {
+            if (name.startsWith(prefix)) return false;
+        }
+        return name.startsWith("java.") || name.startsWith("com.benzourry.leap.");
+    }
+
     // Shared GraalVM Engine for better memory efficiency
     private static final Engine SHARED_GRAAL_ENGINE = Engine.newBuilder()
             .option("engine.WarnInterpreterOnly", "false")
             .build();
+
     private static final HostAccess HOST_ACCESS = HostAccess.newBuilder(HostAccess.ALL)
             .targetTypeMapping(Value.class, Object.class,
                     Value::hasArrayElements, v -> new LinkedList<>(v.as(List.class)))
-//            .allowMapAccess(true)  // ← ADD THIS
-//            .allowListAccess(true)  // ← ADD THIS
-//            .allowArrayAccess(true) // ← ADD THIS
+            .denyAccess(Class.class, true)
+            .denyAccess(ClassLoader.class, true)
+            .denyAccess(Runtime.class, true)
+            .denyAccess(ProcessBuilder.class, true)
+            .denyAccess(Process.class, true)
+            .denyAccess(System.class, true)
+            .denyAccess(Thread.class, true)
+            .denyAccess(java.lang.reflect.Method.class, true)
+            .denyAccess(java.lang.reflect.Constructor.class, true)
+            .denyAccess(java.lang.reflect.Field.class, true)
+            .denyAccess(java.io.File.class, true)
+            .denyAccess(java.nio.file.Files.class, true)
+            .denyAccess(java.nio.file.Paths.class, true)
+            .denyAccess(java.nio.file.Path.class, true)
+            .denyAccess(java.nio.file.FileSystem.class, true)
             .build();
 
     @Transactional
@@ -619,22 +670,19 @@ public class LambdaService {
         Lambda lambda = lambdaRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lambda", "id", id));
 
-        // Outer Try: Manages the Writer resource
         try (Writer writer = out != null ? new OutputStreamWriter(out) : new StringWriter()) {
 
             String email = userPrincipal != null ? userPrincipal.getEmail() : lambda.getEmail();
             String script = lambda.getData().get("f").asText("");
 
-            // Inner Try: Manages the GraalVM Context resource
             try (Context ctx = Context.newBuilder("js")
                     .engine(SHARED_GRAAL_ENGINE)
                     .hostClassLoader(this.getClass().getClassLoader())
-                    .allowHostClassLookup(name -> name != null && (
-                            name.startsWith("java.") ||
-                                    name.startsWith("com.benzourry.leap.")
-                    ))
+                    .allowHostClassLookup(LambdaService::isAllowedHostClass)
                     .allowHostAccess(HOST_ACCESS)
-                    .allowAllAccess(true)
+                    .allowIO(false)
+                    .allowCreateProcess(false)
+                    .allowNativeAccess(false)
                     .build()) {
 
                 if (dayjsSource != null && script.contains("dayjs")) {
@@ -668,7 +716,6 @@ public class LambdaService {
 
                 bindings.putMember("_param", param);
 
-                // Bindings Setup
                 lambda.getBinds().forEach(b -> {
                     switch (b.getType()) {
                         case "dataset" -> {
@@ -704,26 +751,15 @@ public class LambdaService {
                                 mailService.sendWithTemplate(templateId, entry, l, email);
                                 return "";
                             };
-                            BiFunction<Map<String, String>, Lambda, String> send = (params, l) -> {
+                            BiFunction< Map< String, String>, Lambda, String> send = (params, l) -> {
                                 mailService.send(params, l, email);
                                 return "";
                             };
                             bindings.putMember("_mail", Map.of("sendWithTemplate", sendWithTemplate, "send", send));
                         }
-//                        case "_endpoint" -> {
-//                            QuadFunction<String, Map<String, Object>, Object, Lambda, Object> _run = (code, p, remove, body) -> {
-//                                try {
-//                                    return endpointService.run(code, p, body, userPrincipal, lambda);
-//                                } catch (Exception e) {
-//                                    throw new RuntimeException("Error requesting Endpoint: " + e.getMessage(), e);
-//                                }
-//                            };
-//                            bindings.putMember("_endpoint", Map.of("run", _run));
-//                        }
                         case "_endpoint" -> {
                             QuadFunction<String, Map<String, Object>, Object, Lambda, Object> _run = (code, p, remove, body) -> {
                                 try {
-                                    // Extract headers from the current HttpServletRequest if it exists
                                     Map<String, String> headers = new HashMap<>();
                                     if (req != null && req.getHeaderNames() != null) {
                                         java.util.Enumeration<String> headerNames = req.getHeaderNames();
@@ -733,7 +769,6 @@ public class LambdaService {
                                         }
                                     }
 
-                                    // Pass the extracted headers to a new overloaded run method
                                     return endpointService.run(code, lambda.getApp().getId(), p, headers, body, userPrincipal);
                                 } catch (Exception e) {
                                     throw new RuntimeException("Error requesting Endpoint: " + e.getMessage(), e);
@@ -835,7 +870,6 @@ public class LambdaService {
                 bindings.putMember("print", printFn);
                 bindings.putMember("console", Map.of("log", printFn));
 
-                // Execute script
                 Value val = ctx.eval(getOrBuildLambdaSource(lambda));
 
                 result.put("success", true);
@@ -843,7 +877,6 @@ public class LambdaService {
                 result.put("out", MAPPER.convertValue(_out, Map.class));
 
             } catch (org.graalvm.polyglot.PolyglotException e) {
-                // 1. GraalVM / Javascript Execution Errors
                 String errorMsg;
                 if (e.isSyntaxError()) {
                     errorMsg = "JavaScript Syntax Error: " + e.getMessage();
@@ -870,8 +903,6 @@ public class LambdaService {
                     } else {
                         errorMsg = "Java Interop Error : " + rootMessage;
                     }
-
-//                    errorMsg = "Java Interop Error: " + e.asHostException().getMessage();
                 } else {
                     errorMsg = "JavaScript Execution Error: " + e.getMessage();
                 }
@@ -879,30 +910,26 @@ public class LambdaService {
                 throw new RuntimeException(errorMsg, e);
 
             } catch (org.springframework.dao.DataAccessException e) {
-                // 2. Database Errors during environment setup
                 String errorMsg = "Database error while preparing lambda data: " + e.getMostSpecificCause().getMessage();
                 logger.error(errorMsg, e);
                 throw new RuntimeException(errorMsg, e);
 
             } catch (IllegalArgumentException e) {
-                // 3. Mapping / JSON Parsing Errors
                 String errorMsg = "Data conversion error in bindings: " + (e.getMessage() != null ? e.getMessage() : "Invalid argument");
                 logger.error(errorMsg, e);
                 throw new RuntimeException(errorMsg, e);
 
             } catch (RuntimeException e) {
-                // 4. General Runtime Exceptions (NullPointers, etc.)
                 String errorMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 logger.error("Error setting up lambda bindings: " + errorMsg, e);
-                throw e; // Don't wrap a RuntimeException in another RuntimeException
+                throw e;
             }
 
         } catch (Exception e) {
             String errorMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            TenantLogger.error(lambda.getAppId(), "lambda", lambda.getId(), "Error executing lambda: "+errorMsg);
+            TenantLogger.error(lambda.getAppId(), "lambda", lambda.getId(), "Error executing lambda: " + errorMsg);
             throw (RuntimeException) e;
         } finally {
-            // Safe Cleanup
             try {
                 if (out != null) out.flush();
             } catch (IOException e) {
@@ -914,8 +941,6 @@ public class LambdaService {
         return result;
     }
 
-    // type, moduleId, message, timestamp, userPrincipal
-
     /**
      * Convert a Graal Value (or nested structures) into pure Java objects (Maps, Lists, Strings, Numbers, Booleans).
      * This must run while Context is still open.
@@ -923,16 +948,12 @@ public class LambdaService {
     private Object convertValueToJava(Value v) {
         if (v == null || v.isNull()) return null;
 
-        // primitives
         if (v.isBoolean()) return v.asBoolean();
         if (v.isNumber()) {
-            // return the most appropriate numeric type
-            Number n = v.as(Number.class);
-            return n;
+            return v.as(Number.class);
         }
         if (v.isString()) return v.asString();
 
-        // array-like
         if (v.hasArrayElements()) {
             long sizeLong = v.getArraySize();
             int size = sizeLong > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) sizeLong;
@@ -943,14 +964,12 @@ public class LambdaService {
             return list;
         }
 
-        // object-like (with members)
         if (v.hasMembers()) {
             Map<String, Object> map = new LinkedHashMap<>();
             for (String key : v.getMemberKeys()) {
                 try {
                     map.put(key, convertValueToJava(v.getMember(key)));
                 } catch (Throwable t) {
-                    // safety: some host objects may throw; convert to string fallback
                     try {
                         map.put(key, v.getMember(key).toString());
                     } catch (Throwable ignore) {
@@ -961,16 +980,13 @@ public class LambdaService {
             return map;
         }
 
-        // fallback for other kinds (functions, proxies, host objects)
         if (v.canExecute()) {
             return "[Function]";
         }
 
-        // If it's a host object wrapped into Value, unwrap to Java object if possible
         try {
             if (v.isHostObject()) {
-                Object host = v.asHostObject();
-                return host;
+                return v.asHostObject();
             }
         } catch (Throwable ignored) {
         }
@@ -991,7 +1007,7 @@ public class LambdaService {
         return sb.toString();
     }
 
-    @Scheduled(cron = "0 0/10 * * * ?") //0 */1 * * * *
+    @Scheduled(cron = "0 0/10 * * * ?")
     public Map<String, Object> runSchedule() {
 
         if (!schedulerEnabled) {
@@ -1002,9 +1018,9 @@ public class LambdaService {
         Calendar now = Calendar.getInstance();
 
         String clock = String.format("%02d%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE));
-        int day = now.get(Calendar.DAY_OF_WEEK); // sun=1, mon=2, tues=3,wed=4,thur=5,fri=6,sat=7
+        int day = now.get(Calendar.DAY_OF_WEEK);
         int date = now.get(Calendar.DAY_OF_MONTH);
-        int month = now.get(Calendar.MONTH); // 0-based month, ie: Jan=0, Feb=1, March=2
+        int month = now.get(Calendar.MONTH);
         logger.info("START Sched Lambda execution:" + clock);
 
         for (Lambda s : lambdaRepository.findScheduledByClock(clock)) {
@@ -1035,12 +1051,10 @@ public class LambdaService {
         String name = userPrincipal == null ? null : userPrincipal.getName();
         boolean isPublic = l.isPublicAccess();
         if (name == null && !isPublic) {
-            // access to private lambda from public endpoint is not allowed
             throw new OAuth2AuthenticationProcessingException("Private Lambda: Access to private lambda without authentication is not allowed");
         } else {
             return CompletableFuture.completedFuture(self.execLambda(id, null, req, res, null, userPrincipal).get(action));
         }
-
     }
 
     public CompletableFuture<Object> actionCode(String code, HttpServletRequest req, HttpServletResponse res, OutputStream out, UserPrincipal userPrincipal, String action) throws ScriptException {
@@ -1050,7 +1064,6 @@ public class LambdaService {
         String name = userPrincipal == null ? null : userPrincipal.getName();
         boolean isPublic = l.isPublicAccess();
         if (name == null && !isPublic) {
-            // access to private lambda from public endpoint is not allowed
             throw new OAuth2AuthenticationProcessingException("Private Lambda: Access to private lambda without authentication is not allowed");
         } else {
             long start = System.currentTimeMillis();
@@ -1059,20 +1072,15 @@ public class LambdaService {
             logger.info("Lambda Duration (" + l.getName() + "):" + (end - start));
             return cf;
         }
-
-
     }
 
     public boolean checkByCode(String code) {
         return lambdaRepository.checkByCode(code) > 0;
     }
 
-
-    //    @Async("asyncExec")
     public byte[] pdf(Long id, String code, HttpServletRequest req,
                       HttpServletResponse res, UserPrincipal userPrincipal) {
 
-        // Resolve Lambda
         Lambda lambda = (id != null)
                 ? lambdaRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lambda", "id", id))
@@ -1081,24 +1089,21 @@ public class LambdaService {
 
         String username = (userPrincipal != null) ? userPrincipal.getName() : null;
 
-        // Access control
         if (username == null && !lambda.isPublicAccess()) {
             throw new OAuth2AuthenticationProcessingException(
                     "Private Lambda: Access to private lambda without authentication is not allowed"
             );
         }
 
-        // Execute Lambda
         Object printContent = self.execLambda(lambda.getId(), null, req, res, null, userPrincipal).get("print");
         String html = (printContent != null) ? printContent.toString() : "";
 
         byte[] pdfBytes;
-        // Convert HTML to PDF
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
             HtmlConverter.convertToPdf(html, baos);
             pdfBytes = baos.toByteArray();
         } catch (Exception e) {
-            throw new RuntimeException("Failed to generate PDF :"+ e.getMessage(), e);
+            throw new RuntimeException("Failed to generate PDF :" + e.getMessage(), e);
         }
 
         if (lambda.getData().at("/digisign").asBoolean(false) && lambda.getSigna() != null) {
@@ -1135,7 +1140,6 @@ public class LambdaService {
         char[] pwd = (signa.getPassword() == null) ? new char[0] : signa.getPassword().toCharArray();
 
         try {
-
             KeyStore ks = KeyStore.getInstance(signa.getKeystoreType());
             try (InputStream ksStream = new FileInputStream(Constant.UPLOAD_ROOT_DIR + "/attachment/signa-" + signa.getId() + "/" + signa.getKeyPath())) {
                 ks.load(ksStream, pwd);
@@ -1149,7 +1153,7 @@ public class LambdaService {
                 image = Image.getInstance(Constant.UPLOAD_ROOT_DIR + "/attachment/signa-" + signa.getId() + "/" + signa.getImagePath());
             }
 
-            byte[] signedPdfBytes = signPdf(
+            return signPdf(
                     pdfBytes,
                     signa.getHashAlg(),
                     pk,
@@ -1157,17 +1161,13 @@ public class LambdaService {
                     signa.getReason(),
                     signa.getLocation(),
                     image,
-//                   new Rectangle(36, 48, 144, 80),
                     new Rectangle(signa.getStampLlx(), signa.getStampLly(), signa.getStampUrx(), signa.getStampUry()),
                     1,
                     "sigField", Boolean.TRUE.equals(signa.getShowStamp())
             );
-
-            return signedPdfBytes;
         } catch (Exception e) {
             throw new RuntimeException("Failed to sign PDF", e);
         }
-
     }
 
     public static byte[] signPdf(byte[] pdfBytes,
@@ -1182,7 +1182,6 @@ public class LambdaService {
                                  String fieldName,
                                  boolean showStamp) throws Exception {
 
-        // --- Register BC provider ---
         if (Security.getProvider("BC") == null) {
             Security.addProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider());
         }
@@ -1191,7 +1190,6 @@ public class LambdaService {
         PdfReader reader = new PdfReader(new ByteArrayInputStream(pdfBytes));
         PdfStamper stamper = PdfStamper.createSignature(reader, signedBaos, '\0', null, true);
 
-        // Signature appearance
         PdfSignatureAppearance psa = stamper.getSignatureAppearance();
         psa.setReason(reason);
         psa.setLocation(location);

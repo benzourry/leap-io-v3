@@ -2650,6 +2650,10 @@ public class AppService {
 
         provider.setAppId(appId);
 
+        // Only GET (redirect) and POST (auto-submitting form) are supported
+        provider.setAuthorizationMethod(
+                "POST".equalsIgnoreCase(provider.getAuthorizationMethod()) ? "POST" : "GET");
+
         // Auto-generate a safe registration ID if it's a new provider
         if (provider.getRegistrationId() == null || provider.getRegistrationId().isBlank()) {
             provider.setRegistrationId("custom-" + RandomStringUtils.randomAlphanumeric(8).toLowerCase());

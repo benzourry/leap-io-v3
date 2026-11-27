@@ -23,6 +23,10 @@ public class DynamicOauth2Provider {
     private String icon;
 
     private String authorizationUri;
+
+    // How the browser should be sent to authorizationUri: "GET" (redirect) or "POST" (auto-submitting form)
+    private String authorizationMethod = "GET";
+
     private String tokenUri;
     private String userInfoUri;
     private String jwkSetUri;
