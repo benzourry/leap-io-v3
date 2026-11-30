@@ -62,6 +62,7 @@ import java.security.cert.Certificate;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -538,6 +539,10 @@ public class LambdaService {
         return lambda.getData() != null && lambda.getData().path("library").asBoolean(false);
     }
 
+    private static boolean hasScopedLibraryBindings(Lambda lambda) {
+        return lambda.getData() != null && lambda.getData().path("scopedLibraryBindings").asBoolean(false);
+    }
+
     public static boolean isPlatformLibrary(Lambda lambda) {
         return lambda != null && lambda.getData() != null && lambda.getData().path("platformLibrary").asBoolean(false);
     }
@@ -591,7 +596,7 @@ public class LambdaService {
                 boolean present = caller.getBinds().stream().anyMatch(candidate ->
                         Objects.equals(required.getType(), candidate.getType())
                                 && Objects.equals(required.getSrcId(), candidate.getSrcId()));
-                if (!present) {
+                if (!present && !hasScopedLibraryBindings(library)) {
                     throw new IllegalArgumentException("Library lambda " + id + " requires binding "
                             + required.getType() + (required.getSrcId() == null ? "" : "_" + required.getSrcId()));
                 }
@@ -725,19 +730,26 @@ public class LambdaService {
             .maximumSize(1000)
             .expireAfterAccess(Duration.ofHours(12))
             .build();
-    private record LibrarySource(String script, Source source) {}
+    private record LibrarySource(String script, List<String> bindingNames, boolean scoped, Source source) {}
     private final Cache<Long, LibrarySource> librarySourceCache = Caffeine.newBuilder()
             .maximumSize(1000)
             .expireAfterAccess(Duration.ofHours(12))
             .build();
 
-    private Source getOrBuildLibrarySource(Lambda library) {
+    private Source getOrBuildLibrarySource(Lambda library, List<String> bindingNames) {
         String script = library.getData().path("f").asText("");
+        boolean scoped = hasScopedLibraryBindings(library);
         return librarySourceCache.asMap().compute(library.getId(), (id, cached) -> {
-            if (cached != null && cached.script().equals(script)) return cached;
-            Source source = Source.newBuilder("js", "(function(exports) {\n" + script + "\n})",
+            if (cached != null && cached.script().equals(script) && cached.scoped() == scoped
+                    && cached.bindingNames().equals(bindingNames)) return cached;
+            String sourceText = scoped
+                    ? "(function(exports, _this, _scope) {\nconst {" + String.join(",", bindingNames)
+                        + "} = _scope;\nreturn (function(exports, _this) {\n" + script
+                        + "\n})(exports, _this);\n})"
+                    : "(function(exports) {\n" + script + "\n})";
+            Source source = Source.newBuilder("js", sourceText,
                     "lambda-library-" + id + ".js").buildLiteral();
-            return new LibrarySource(script, source);
+            return new LibrarySource(script, List.copyOf(bindingNames), scoped, source);
         }).source();
     }
 
@@ -843,13 +855,13 @@ public class LambdaService {
                     ctx.eval(dayjsSource);
                 }
 
-                Value bindings = ctx.getBindings("js");
-                bindings.putMember("_out", _out);
-                bindings.putMember("_this", lambda);
-                if (isLibrary(lambda)) bindings.putMember("exports", ctx.eval("js", "({__proto__: null})"));
+                Value globalBindings = ctx.getBindings("js");
+                globalBindings.putMember("_out", _out);
+                globalBindings.putMember("_this", lambda);
+                if (isLibrary(lambda)) globalBindings.putMember("exports", ctx.eval("js", "({__proto__: null})"));
 
-                if (req != null) bindings.putMember("_request", req);
-                if (res != null) bindings.putMember("_response", res);
+                if (req != null) globalBindings.putMember("_request", req);
+                if (res != null) globalBindings.putMember("_response", res);
 
                 if (param == null) param = new HashMap<>();
 
@@ -869,9 +881,9 @@ public class LambdaService {
                     }
                 }
 
-                bindings.putMember("_param", param);
+                globalBindings.putMember("_param", param);
 
-                lambda.getBinds().forEach(b -> {
+                BiConsumer<Collection<LambdaBind>, Value> initializeBindings = (binds, bindings) -> binds.forEach(b -> {
                     switch (b.getType()) {
                         case "dataset" -> {
                             Page<EntryDto> datasetEntries = entryService.findListByDataset(
@@ -1001,12 +1013,19 @@ public class LambdaService {
                             bindings.putMember("_live", Map.of("publish", _pingPublish));
                         }
                         case "lambda" -> { }
-                        default -> logger.warn("Unknown binding type: " + b.getType());
+                        default -> {
+                            if (bindings != globalBindings) {
+                                throw new IllegalArgumentException("Unknown library binding type: " + b.getType());
+                            }
+                            logger.warn("Unknown binding type: " + b.getType());
+                        }
                     }
                 });
 
+                initializeBindings.accept(lambda.getBinds(), globalBindings);
+
                 String dev = lambda.getApp().isLive() ? "" : "--dev";
-                bindings.putMember("_env", Map.of(
+                globalBindings.putMember("_env", Map.of(
                         "IO_BASE_API_URL", Constant.IO_BASE_DOMAIN + "/api",
                         "IO_BASE_URL", Constant.IO_BASE_DOMAIN,
                         "UI_BASE_URL", "https://" + lambda.getApp().getAppPath() + dev + "." + Constant.UI_BASE_DOMAIN + "/#",
@@ -1023,13 +1042,23 @@ public class LambdaService {
                     }
                 };
 
-                bindings.putMember("print", printFn);
-                bindings.putMember("console", Map.of("log", printFn));
+                globalBindings.putMember("print", printFn);
+                globalBindings.putMember("console", Map.of("log", printFn));
 
                 for (LibraryBinding binding : libraries) {
                     Value exports = ctx.eval("js", "({__proto__: null})");
-                    ctx.eval(getOrBuildLibrarySource(binding.library())).execute(exports);
-                    bindings.putMember(binding.variable(), exports);
+                    if (hasScopedLibraryBindings(binding.library())) {
+                        Value scope = ctx.eval("js", "({__proto__: null})");
+                        initializeBindings.accept(binding.library().getBinds(), scope);
+                        List<String> names = scope.getMemberKeys().stream().sorted().toList();
+                        if (names.stream().anyMatch(name -> !name.matches("[A-Za-z_$][A-Za-z0-9_$]*"))) {
+                            throw new IllegalArgumentException("Invalid library binding variable for lambda " + binding.library().getId());
+                        }
+                        ctx.eval(getOrBuildLibrarySource(binding.library(), names)).execute(exports, binding.library(), scope);
+                    } else {
+                        ctx.eval(getOrBuildLibrarySource(binding.library(), List.of())).execute(exports);
+                    }
+                    globalBindings.putMember(binding.variable(), exports);
                 }
 
                 Value val = ctx.eval(getOrBuildLambdaSource(lambda));

@@ -3,9 +3,11 @@ package com.benzourry.leap.service;
 import com.benzourry.leap.model.App;
 import com.benzourry.leap.model.Lambda;
 import com.benzourry.leap.model.LambdaBind;
+import com.benzourry.leap.model.Secret;
 import com.benzourry.leap.config.Constant;
 import com.benzourry.leap.repository.LambdaRepository;
 import com.benzourry.leap.repository.AppRepository;
+import com.benzourry.leap.repository.SecretRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +28,7 @@ class LambdaLibraryTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final LambdaRepository repository = mock(LambdaRepository.class);
     private final AppRepository appRepository = mock(AppRepository.class);
+    private final SecretRepository secretRepository = mock(SecretRepository.class);
     private final CaffeineCacheManager cacheManager = new CaffeineCacheManager();
     private LambdaService service;
     private String previousUploadDir;
@@ -39,7 +42,7 @@ class LambdaLibraryTest {
         Constant.IO_BASE_DOMAIN = "https://example.test";
         cacheManager.setAsyncCacheMode(true);
         service = new LambdaService(repository, appRepository, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, mapper, HttpClient.newHttpClient(), cacheManager);
+                null, secretRepository, null, null, null, null, null, mapper, HttpClient.newHttpClient(), cacheManager);
     }
 
     @AfterEach
@@ -114,6 +117,91 @@ class LambdaLibraryTest {
         assertTrue(assertThrows(RuntimeException.class, () -> output(1)).getMessage().contains("requires binding _util"));
         library.getBinds().add(binding("dataset", 12L));
         assertTrue(assertThrows(RuntimeException.class, () -> output(1)).getMessage().contains("common service bindings"));
+    }
+
+    @Test
+    void scopedLibrariesUseTheirOwnBindingsAndIdentityWithoutChangingCaller() {
+        Lambda caller = lambda(1, 10, "_out.put('caller', _this.getId()); "
+                + "_out.put('first', lambda_2.value()); _out.put('second', lambda_3.value()); "
+                + "_out.put('utilVisible', typeof _util);", false);
+        caller.getBinds().add(binding("lambda", 2L));
+        caller.getBinds().add(binding("lambda", 3L));
+        Lambda first = lambda(2, 10, "exports.value = () => _this.getId() + ':' + _util.btoa('a');", true);
+        Lambda second = lambda(3, 10, "exports.value = () => _this.getId();", true);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) first.getData()).put("scopedLibraryBindings", true);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) second.getData()).put("scopedLibraryBindings", true);
+        first.getBinds().add(binding("_util", null));
+        when(repository.findById(1L)).thenReturn(Optional.of(caller));
+        when(repository.findById(2L)).thenReturn(Optional.of(first));
+        when(repository.findById(3L)).thenReturn(Optional.of(second));
+
+        Map<String, Object> result = output(1);
+        assertEquals(1, ((Number) result.get("caller")).intValue());
+        assertEquals("2:YQ==", result.get("first"));
+        assertEquals(3, ((Number) result.get("second")).intValue());
+        assertEquals("undefined", result.get("utilVisible"));
+    }
+
+    @Test
+    void scopedPlatformLibraryUsesCallerAppSecrets() {
+        Lambda caller = lambda(1, 10, "_out.put('secret', lambda_2.value());", false);
+        caller.getBinds().add(binding("lambda", 2L));
+        Lambda library = lambda(2, 11, "exports.value = () => _secret.get('key');", true);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData())
+                .put("platformLibrary", true).put("scopedLibraryBindings", true);
+        library.getBinds().add(binding("_secret", null));
+        when(repository.findById(1L)).thenReturn(Optional.of(caller));
+        when(repository.findById(2L)).thenReturn(Optional.of(library));
+        when(secretRepository.findByAppIdAndEnabled(10L, 1)).thenReturn(List.of(Secret.of("key", "caller-value", 1)));
+
+        assertEquals("caller-value", output(1).get("secret"));
+        verify(secretRepository).findByAppIdAndEnabled(10L, 1);
+        verify(secretRepository, never()).findByAppIdAndEnabled(11L, 1);
+    }
+
+    @Test
+    void scopedLibraryBindingDoesNotShareMutableCallerBinding() {
+        Lambda caller = lambda(1, 10, "_secret.put('key', 'changed'); _out.put('secret', lambda_2.value());", false);
+        caller.getBinds().add(binding("lambda", 2L));
+        caller.getBinds().add(binding("_secret", null));
+        Lambda library = lambda(2, 10, "exports.value = () => _secret.get('key');", true);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData()).put("scopedLibraryBindings", true);
+        library.getBinds().add(binding("_secret", null));
+        when(repository.findById(1L)).thenReturn(Optional.of(caller));
+        when(repository.findById(2L)).thenReturn(Optional.of(library));
+        when(secretRepository.findByAppIdAndEnabled(10L, 1)).thenReturn(List.of(Secret.of("key", "original", 1)));
+
+        assertEquals("original", output(1).get("secret"));
+    }
+
+    @Test
+    void scopedLibraryRebuildsSourceWhenBindingNamesChange() {
+        Lambda caller = lambda(1, 10, "_out.put('type', lambda_2.value());", false);
+        caller.getBinds().add(binding("lambda", 2L));
+        Lambda library = lambda(2, 10, "exports.value = () => typeof _util;", true);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData()).put("scopedLibraryBindings", true);
+        library.getBinds().add(binding("_util", null));
+        when(repository.findById(1L)).thenReturn(Optional.of(caller));
+        when(repository.findById(2L)).thenReturn(Optional.of(library));
+
+        assertNotEquals("undefined", output(1).get("type"));
+        library.getBinds().clear();
+        assertEquals("undefined", output(1).get("type"));
+    }
+
+    @Test
+    void savesConsumerWithoutDuplicatingScopedLibraryBindings() {
+        Lambda caller = lambda(1, 10, "", false);
+        caller.getBinds().add(binding("lambda", 2L));
+        Lambda library = lambda(2, 10, "", true);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData()).put("scopedLibraryBindings", true);
+        library.getBinds().add(binding("_util", null));
+        when(repository.findById(1L)).thenReturn(Optional.of(caller));
+        when(repository.findById(2L)).thenReturn(Optional.of(library));
+        when(appRepository.getReferenceById(10L)).thenReturn(caller.getApp());
+        when(repository.save(caller)).thenReturn(caller);
+
+        assertSame(caller, service.saveLambda(10, caller, "creator"));
     }
 
     @Test
