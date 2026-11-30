@@ -743,10 +743,10 @@ public class LambdaService {
             if (cached != null && cached.script().equals(script) && cached.scoped() == scoped
                     && cached.bindingNames().equals(bindingNames)) return cached;
             String sourceText = scoped
-                    ? "(function(exports, _this, _scope) {\nconst {" + String.join(",", bindingNames)
-                        + "} = _scope;\nreturn (function(exports, _this) {\n" + script
-                        + "\n})(exports, _this);\n})"
-                    : "(function(exports) {\n" + script + "\n})";
+                    ? "(function(_export, _this, _scope) {\nconst {" + String.join(",", bindingNames)
+                        + "} = _scope;\nreturn (function(_export, _this) {\n" + script
+                        + "\n})(_export, _this);\n})"
+                    : "(function(_export) {\n" + script + "\n})";
             Source source = Source.newBuilder("js", sourceText,
                     "lambda-library-" + id + ".js").buildLiteral();
             return new LibrarySource(script, List.copyOf(bindingNames), scoped, source);
@@ -858,7 +858,7 @@ public class LambdaService {
                 Value globalBindings = ctx.getBindings("js");
                 globalBindings.putMember("_out", _out);
                 globalBindings.putMember("_this", lambda);
-                if (isLibrary(lambda)) globalBindings.putMember("exports", ctx.eval("js", "({__proto__: null})"));
+                if (isLibrary(lambda)) globalBindings.putMember("_export", ctx.eval("js", "({__proto__: null})"));
 
                 if (req != null) globalBindings.putMember("_request", req);
                 if (res != null) globalBindings.putMember("_response", res);
@@ -1046,7 +1046,7 @@ public class LambdaService {
                 globalBindings.putMember("console", Map.of("log", printFn));
 
                 for (LibraryBinding binding : libraries) {
-                    Value exports = ctx.eval("js", "({__proto__: null})");
+                    Value libraryExports = ctx.eval("js", "({__proto__: null})");
                     if (hasScopedLibraryBindings(binding.library())) {
                         Value scope = ctx.eval("js", "({__proto__: null})");
                         initializeBindings.accept(binding.library().getBinds(), scope);
@@ -1054,11 +1054,11 @@ public class LambdaService {
                         if (names.stream().anyMatch(name -> !name.matches("[A-Za-z_$][A-Za-z0-9_$]*"))) {
                             throw new IllegalArgumentException("Invalid library binding variable for lambda " + binding.library().getId());
                         }
-                        ctx.eval(getOrBuildLibrarySource(binding.library(), names)).execute(exports, binding.library(), scope);
+                        ctx.eval(getOrBuildLibrarySource(binding.library(), names)).execute(libraryExports, binding.library(), scope);
                     } else {
-                        ctx.eval(getOrBuildLibrarySource(binding.library(), List.of())).execute(exports);
+                        ctx.eval(getOrBuildLibrarySource(binding.library(), List.of())).execute(libraryExports);
                     }
-                    globalBindings.putMember(binding.variable(), exports);
+                    globalBindings.putMember(binding.variable(), libraryExports);
                 }
 
                 Value val = ctx.eval(getOrBuildLambdaSource(lambda));

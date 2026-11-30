@@ -62,7 +62,7 @@ class LambdaLibraryTest {
 
     @Test
     void runsLibraryDirectlyWithExportsAvailable() {
-        Lambda library = lambda(2, 10, "exports.getValue = () => 7; _out.put('value', exports.getValue());", true);
+        Lambda library = lambda(2, 10, "_export.getValue = () => 7; _out.put('value', _export.getValue());", true);
         when(repository.findById(2L)).thenReturn(Optional.of(library));
 
         assertEquals(7, output(2).get("value"));
@@ -71,19 +71,24 @@ class LambdaLibraryTest {
     @Test
     void exportsFunctionsInCallerContextAndReloadsLibraryEachInvocation() {
         Lambda caller = lambda(1, 10,
-                "_out.put('value', lambda_2.next()); _out.put('hidden', typeof hidden);", false);
+                "_out.put('value', lambda_2.next()); _out.put('hidden', typeof hidden); "
+                        + "_out.put('result', lambda_2.add(2, 3)); _out.put('constant', lambda_2.PII_VALUE);", false);
         caller.getBinds().add(binding("lambda", 2L));
         caller.getBinds().add(binding("_util", null));
         Lambda library = lambda(2, 10,
-                "let hidden = 0; exports.next = () => _util.btoa(String(++hidden));", true);
+                "let hidden = 0; _export.next = () => _util.btoa(String(++hidden)); "
+                        + "_export.add = (a, b) => a + b; _export.PII_VALUE = 'private';", true);
         library.getBinds().add(binding("_util", null));
         when(repository.findById(1L)).thenReturn(Optional.of(caller));
         when(repository.findById(2L)).thenReturn(Optional.of(library));
 
-        assertEquals("MQ==", output(1).get("value"));
-        assertEquals("undefined", output(1).get("hidden"));
+        Map<String, Object> first = output(1);
+        assertEquals("MQ==", first.get("value"));
+        assertEquals("undefined", first.get("hidden"));
+        assertEquals(5, first.get("result"));
+        assertEquals("private", first.get("constant"));
         library.setData(mapper.createObjectNode().put("library", true)
-                .put("f", "exports.next = () => 'updated';"));
+                .put("f", "_export.next = () => 'updated'; _export.add = (a, b) => a + b; _export.PII_VALUE = 'private';"));
         assertEquals("updated", output(1).get("value"));
     }
 
@@ -106,7 +111,7 @@ class LambdaLibraryTest {
         Lambda caller = lambda(1, 10, "_out.put('value', lambda_2.value());", false);
         caller.getBinds().add(binding("lambda", 2L));
         caller.getBinds().add(binding("_util", null));
-        Lambda library = lambda(2, 11, "exports.value = () => _util.btoa('ok');", true);
+        Lambda library = lambda(2, 11, "_export.value = () => _util.btoa('ok');", true);
         ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData()).put("platformLibrary", true);
         library.getBinds().add(binding("_util", null));
         when(repository.findById(1L)).thenReturn(Optional.of(caller));
@@ -126,8 +131,8 @@ class LambdaLibraryTest {
                 + "_out.put('utilVisible', typeof _util);", false);
         caller.getBinds().add(binding("lambda", 2L));
         caller.getBinds().add(binding("lambda", 3L));
-        Lambda first = lambda(2, 10, "exports.value = () => _this.getId() + ':' + _util.btoa('a');", true);
-        Lambda second = lambda(3, 10, "exports.value = () => _this.getId();", true);
+        Lambda first = lambda(2, 10, "_export.value = () => _this.getId() + ':' + _util.btoa('a');", true);
+        Lambda second = lambda(3, 10, "_export.value = () => _this.getId();", true);
         ((com.fasterxml.jackson.databind.node.ObjectNode) first.getData()).put("scopedLibraryBindings", true);
         ((com.fasterxml.jackson.databind.node.ObjectNode) second.getData()).put("scopedLibraryBindings", true);
         first.getBinds().add(binding("_util", null));
@@ -146,7 +151,7 @@ class LambdaLibraryTest {
     void scopedPlatformLibraryUsesCallerAppSecrets() {
         Lambda caller = lambda(1, 10, "_out.put('secret', lambda_2.value());", false);
         caller.getBinds().add(binding("lambda", 2L));
-        Lambda library = lambda(2, 11, "exports.value = () => _secret.get('key');", true);
+        Lambda library = lambda(2, 11, "_export.value = () => _secret.get('key');", true);
         ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData())
                 .put("platformLibrary", true).put("scopedLibraryBindings", true);
         library.getBinds().add(binding("_secret", null));
@@ -164,7 +169,7 @@ class LambdaLibraryTest {
         Lambda caller = lambda(1, 10, "_secret.put('key', 'changed'); _out.put('secret', lambda_2.value());", false);
         caller.getBinds().add(binding("lambda", 2L));
         caller.getBinds().add(binding("_secret", null));
-        Lambda library = lambda(2, 10, "exports.value = () => _secret.get('key');", true);
+        Lambda library = lambda(2, 10, "_export.value = () => _secret.get('key');", true);
         ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData()).put("scopedLibraryBindings", true);
         library.getBinds().add(binding("_secret", null));
         when(repository.findById(1L)).thenReturn(Optional.of(caller));
@@ -178,7 +183,7 @@ class LambdaLibraryTest {
     void scopedLibraryRebuildsSourceWhenBindingNamesChange() {
         Lambda caller = lambda(1, 10, "_out.put('type', lambda_2.value());", false);
         caller.getBinds().add(binding("lambda", 2L));
-        Lambda library = lambda(2, 10, "exports.value = () => typeof _util;", true);
+        Lambda library = lambda(2, 10, "_export.value = () => typeof _util;", true);
         ((com.fasterxml.jackson.databind.node.ObjectNode) library.getData()).put("scopedLibraryBindings", true);
         library.getBinds().add(binding("_util", null));
         when(repository.findById(1L)).thenReturn(Optional.of(caller));
@@ -272,7 +277,7 @@ class LambdaLibraryTest {
     @Test
     void preservesLibraryVariableAndScriptWhenImportingAnApp() {
         LambdaBind libraryBinding = binding("lambda", 2L);
-        Lambda library = lambda(20, 10, "exports.get = () => 'ok';", true);
+        Lambda library = lambda(20, 10, "_export.get = () => 'ok';", true);
         AppService.remapLibraryBinding(libraryBinding, Map.of(2L, library), repository, false);
         assertEquals(20L, libraryBinding.getSrcId());
         assertEquals("lambda_2", libraryBinding.getParams());
@@ -303,11 +308,11 @@ class LambdaLibraryTest {
     @Test
     void importedLibrariesAreNotPublishedAndSourceDataIsUnchanged() {
         var source = mapper.createObjectNode().put("library", true).put("platformLibrary", true)
-                .put("f", "exports.value = 1;");
+                .put("f", "_export.value = 1;");
         var imported = AppService.importedLambdaData(source);
         assertTrue(imported.path("library").asBoolean());
         assertFalse(imported.has("platformLibrary"));
-        assertEquals("exports.value = 1;", imported.path("f").asText());
+        assertEquals("_export.value = 1;", imported.path("f").asText());
         assertTrue(source.path("platformLibrary").asBoolean());
     }
 
