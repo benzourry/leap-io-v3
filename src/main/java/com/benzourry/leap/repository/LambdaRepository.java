@@ -1,9 +1,11 @@
 package com.benzourry.leap.repository;
 
 import com.benzourry.leap.model.Lambda;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -20,6 +22,13 @@ public interface LambdaRepository extends JpaRepository<Lambda, Long> {
 
     @Query("select s from Lambda s where s.app.id = :appId")
     Page<Lambda> findByAppId(@Param("appId") long appId, Pageable pageable);
+
+    @Query(value = "select * from lambda where json_unquote(json_extract(data, '$.platformLibrary')) = 'true'", nativeQuery = true)
+    List<Lambda> findPlatformLibraries();
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Lambda s where s.id = :id")
+    Optional<Lambda> findByIdForUpdate(@Param("id") Long id);
 
     @Query("select s from Lambda s where s.scheduled=TRUE and s.clock = :clock and s.app.live=TRUE")
     List<Lambda> findScheduledByClock(@Param("clock") String clock);
@@ -43,6 +52,9 @@ public interface LambdaRepository extends JpaRepository<Lambda, Long> {
 
 
     Optional<Lambda> findFirstByCode(String code);
+
+    @Query("select (count(b) > 0) from LambdaBind b where b.lambda.code = :code and b.type = 'lambda'")
+    boolean hasLibraryBindings(@Param("code") String code);
 
 //    Optional<Lambda> findFirstByCodeOpt(String code);
 

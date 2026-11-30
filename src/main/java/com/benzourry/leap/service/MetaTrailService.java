@@ -2,14 +2,17 @@ package com.benzourry.leap.service;
 
 import com.benzourry.leap.model.*;
 import com.benzourry.leap.repository.*;
+import com.benzourry.leap.security.AuthorizationLogic;
 import com.benzourry.leap.utility.audit.Trailable;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.Query;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.security.access.AuthorizationServiceException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,13 +37,14 @@ public class MetaTrailService {
     private final ObjectMapper objectMapper;
     private final ApplicationContext context;
     private final EntityManager entityManager;
+    private final AuthorizationLogic authz;
 
     public MetaTrailService(FormRepository formRepo, ScreenRepository screenRepo,
                             DatasetRepository datasetRepo, EmailTemplateRepository emailTemplateRepo,
                             LambdaRepository lambdaRepo, CognaRepository cognaRepo,
                             ItemRepository itemRepo, SectionRepository sectionRepo,
                             MetaTrailRepository metaTrailRepo, ObjectMapper objectMapper,
-                            ApplicationContext context, EntityManager entityManager) {
+                            ApplicationContext context, EntityManager entityManager, AuthorizationLogic authz) {
         this.formRepo = formRepo;
         this.screenRepo = screenRepo;
         this.datasetRepo = datasetRepo;
@@ -53,6 +57,7 @@ public class MetaTrailService {
         this.objectMapper = objectMapper;
         this.context = context;
         this.entityManager = entityManager;
+        this.authz = authz;
     }
 
     // =========================================================================
@@ -224,7 +229,9 @@ public class MetaTrailService {
             throw new UnsupportedOperationException("Revert not supported for module: " + trail.getModule());
         }
 
-        Object managedEntity = entityManager.find(entityClass, trail.getModuleId());
+        Object managedEntity = entityClass == Lambda.class
+                ? entityManager.find(entityClass, trail.getModuleId(), LockModeType.PESSIMISTIC_WRITE)
+                : entityManager.find(entityClass, trail.getModuleId());
         if (managedEntity == null) {
             throw new IllegalArgumentException("Target entity no longer exists.");
         }
@@ -232,10 +239,16 @@ public class MetaTrailService {
         JsonNode dbState = objectMapper.valueToTree(managedEntity);
         ObjectNode snapshot = (ObjectNode) trail.getData().deepCopy();
 
+        if (managedEntity instanceof Lambda lambda &&
+                (LambdaService.isPlatformLibrary(lambda) || snapshot.path("data").path("platformLibrary").asBoolean(false))
+                && !authz.isManager()) {
+            throw new AuthorizationServiceException("Only a platform manager may restore a platform-wide library");
+        }
         applyRelationships(snapshot, managedEntity);
         sanitizeSnapshot(snapshot, dbState);
         objectMapper.readerForUpdating(managedEntity).readValue(snapshot);
 
+        if (managedEntity instanceof Lambda lambda) LambdaService.validatePlatformLibrary(lambda);
         entityManager.merge(managedEntity);
     }
 

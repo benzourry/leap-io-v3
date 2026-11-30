@@ -5,6 +5,7 @@ import com.benzourry.leap.utility.audit.AuditableEntity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.persistence.CascadeType;
@@ -53,6 +54,10 @@ public class Entry extends AuditableEntity{
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "json")
     private JsonNode data;
+
+    @Transient
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private JsonNode privacyConsent;
 
     @JoinColumn(name = "PREV_ENTRY", referencedColumnName = "ID")
     @ManyToOne

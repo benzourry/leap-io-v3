@@ -433,6 +433,7 @@ public class EntryService {
         Form form = formRepository.findById(formId)
                 .orElseThrow(() -> new ResourceNotFoundException("Form", "id", formId));
 
+        Form privacyForm = form;
         JsonNode formX = form.getX(); // always use config x from original form
 
         if (formX != null && formX.has("extended")) {
@@ -468,11 +469,13 @@ public class EntryService {
             }
         }
 
+        com.benzourry.leap.utility.PrivacyConsent.capture(privacyForm, entry, email);
         JsonNode snap = entry.getData();
         if (!isNewEntry) { // entry is not new
             var entryId = entry.getId();
             Entry entryFromDb = entryRepository.findById(entry.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Entry", "id", entryId));
+            com.benzourry.leap.utility.PrivacyConsent.preserve(entry, entryFromDb);
             snap = entryFromDb.getData();
             entry.setPrevEntry(entryFromDb.getPrevEntry()); // ensure no prevEntry reassign
 

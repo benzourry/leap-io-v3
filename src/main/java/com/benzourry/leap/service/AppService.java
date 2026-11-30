@@ -5,7 +5,9 @@ import com.benzourry.leap.exception.ResourceNotFoundException;
 import com.benzourry.leap.filter.AppFilter;
 import com.benzourry.leap.model.*;
 import com.benzourry.leap.repository.*;
+import com.benzourry.leap.security.AuthorizationLogic;
 import com.benzourry.leap.utility.Helper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.util.concurrent.AtomicDouble;
@@ -21,6 +23,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AuthorizationServiceException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -84,6 +87,7 @@ public class AppService {
     final MailService mailService;
     final KeyValueService keyValueService;
     private final AppService self;
+    private final AuthorizationLogic authz;
 
     private static final Logger logger = LoggerFactory.getLogger(AppService.class);
 
@@ -128,7 +132,8 @@ public class AppService {
                       MailService mailService,
                       KeyValueService keyValueService,
                       @Lazy AppService self,
-                      ObjectMapper MAPPER) {
+                      ObjectMapper MAPPER,
+                      AuthorizationLogic authz) {
         this.appRepository = appRepository;
         this.appLogRepository = appLogRepository;
         this.formRepository = formRepository;
@@ -172,6 +177,7 @@ public class AppService {
         this.appSmtpConfigRepository = appSmtpConfigRepository;
         this.MAPPER = MAPPER;
         this.self = self;
+        this.authz = authz;
     }
 
     public App save(App app, String email) {
@@ -447,6 +453,10 @@ public class AppService {
             appRepository.save(app);
         } else {
             if (app.getEmail().toLowerCase().trim().equals(email.toLowerCase().trim())) {
+                if (!authz.isManager() && lambdaRepository.findByAppId(appId, Pageable.unpaged()).stream()
+                        .anyMatch(LambdaService::isPlatformLibrary)) {
+                    throw new AuthorizationServiceException("Only a platform manager may remove an app containing a platform-wide library");
+                }
                 // if the email is the only email, delete the app
                 // but first delete all the entries and users
                 // then delete the app
@@ -1650,6 +1660,7 @@ public class AppService {
             Lambda l2 = new Lambda();
             // FIXED: Excluded "binds"
             BeanUtils.copyProperties(l, l2, "id", "binds");
+            l2.setData(importedLambdaData(l.getData()));
             l2.setCode(l.getCode() + "-" + newApp.getId());
             l2.setEmail(email);
             l2.setApp(newApp);
@@ -2476,6 +2487,9 @@ public class AppService {
                     if ("lookup".equals(lb.getType()) && lookupMap.get(lb.getSrcId()) != null) {
                         lb.setSrcId(lookupMap.get(lb.getSrcId()).getId());
                     }
+                    if ("lambda".equals(lb.getType())) {
+                        remapLibraryBinding(lb, lambdaMap, lambdaRepository, keepOldIfNotFound);
+                    }
                 });
             }
 
@@ -2506,6 +2520,36 @@ public class AppService {
 
         return appRepository.save(newApp);
     }
+
+    static JsonNode importedLambdaData(JsonNode data) {
+        if (data == null || !data.isObject()) return data;
+        ObjectNode copy = ((ObjectNode) data).deepCopy();
+        copy.remove("platformLibrary");
+        return copy;
+    }
+
+    static void remapLibraryBinding(LambdaBind binding, Map<Long, Lambda> lambdaMap,
+                                    LambdaRepository repository, boolean allowExternal) {
+        Long oldId = binding.getSrcId();
+        Lambda library = lambdaMap.get(oldId);
+        if (library == null) {
+            if (allowExternal) {
+                Lambda external = repository.findById(oldId).orElseThrow(() ->
+                        new IllegalStateException("Cannot clone missing library lambda " + oldId));
+                if (LambdaService.isPlatformLibrary(external)) {
+                    LambdaService.validatePlatformLibrary(external);
+                    return;
+                }
+            }
+            throw new IllegalStateException("Cannot clone missing or external library lambda " + oldId
+                    + "; remove the external binding before importing");
+        }
+        if (binding.getParams() == null || binding.getParams().isBlank()) {
+            binding.setParams("lambda_" + oldId);
+        }
+        binding.setSrcId(library.getId());
+    }
+
     public List<Secret> getSecrets(Long appId) {
         return secretRepository.findByAppId(appId);
     }

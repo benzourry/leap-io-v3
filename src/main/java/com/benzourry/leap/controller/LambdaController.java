@@ -7,6 +7,7 @@ import com.benzourry.leap.model.Dataset;
 import com.benzourry.leap.model.Form;
 import com.benzourry.leap.model.Lambda;
 import com.benzourry.leap.security.CurrentUser;
+import com.benzourry.leap.security.AuthorizationLogic;
 import com.benzourry.leap.security.UserPrincipal;
 import com.benzourry.leap.service.LambdaService;
 import com.benzourry.leap.utility.jsonresponse.JsonMixin;
@@ -22,6 +23,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.*;
 import org.springframework.security.access.AuthorizationServiceException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
@@ -31,6 +33,7 @@ import java.security.Principal;
 import java.util.HashMap;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 @RestController
@@ -41,31 +44,43 @@ public class LambdaController {
 
     private static final Logger logger = LoggerFactory.getLogger(LambdaController.class);
     public final LambdaService lambdaService;
+    private final AuthorizationLogic authz;
 
-    public LambdaController(LambdaService lambdaService){
+    public LambdaController(LambdaService lambdaService, AuthorizationLogic authz){
         this.lambdaService = lambdaService;
+        this.authz = authz;
     }
 
 
     /** ## SCREEN **/
     @PostMapping
+    @Transactional
     public Lambda saveLambda(@RequestParam("appId") long appId,
                              @RequestBody Lambda lambda,
                              @RequestParam("email") String email,
                              Principal principal){
+        boolean platformChange = LambdaService.isPlatformLibrary(lambda);
         if (lambda.getId() != null) {
-            Lambda existing = lambdaService.getLambda(lambda.getId());
+            Lambda existing = lambdaService.getLambdaForUpdate(lambda.getId());
+            platformChange |= LambdaService.isPlatformLibrary(existing);
             if (!canEdit(existing, principal.getName())) {
                 logger.error("Lambda update failure: Lambda email:"+existing.getEmail()+", Principal:"+principal.getName());
                 throw new AuthorizationServiceException("Unauthorized modification by non-creator :" + principal.getName());
             }
         }
+        if (platformChange && !authz.isManager()) {
+            throw new AuthorizationServiceException("Only a platform manager may publish or change a platform-wide library");
+        }
         return lambdaService.saveLambda(appId, lambda, email);
     }
 
     @PostMapping("/{id}/delete")
+    @Transactional
     public Map<String, Object> removeLambda(@PathVariable("id") Long id, Principal principal){
-        Lambda existing = lambdaService.getLambda(id);
+        Lambda existing = lambdaService.getLambdaForUpdate(id);
+        if (LambdaService.isPlatformLibrary(existing) && !authz.isManager()) {
+            throw new AuthorizationServiceException("Only a platform manager may remove a platform-wide library");
+        }
         if (!canEdit(existing, principal.getName())) {
             throw new AuthorizationServiceException("Unauthorized removal by non-creator :" + principal.getName());
         }
@@ -90,6 +105,11 @@ public class LambdaController {
     public Page<Lambda> getLambdaList(@RequestParam("appId") long appId,
                                       Pageable pageable){
         return lambdaService.findByAppId(appId, pageable);
+    }
+
+    @GetMapping("/libraries")
+    public List<LambdaService.LibrarySummary> getLibraries(@RequestParam("appId") long appId) {
+        return lambdaService.findLibraries(appId);
     }
 
     @GetMapping("/{id}")
@@ -227,7 +247,7 @@ public class LambdaController {
         }
 
         @RequestMapping(value = "/{code}/{action}/cache", method = {RequestMethod.GET,RequestMethod.POST})
-        @Cacheable(value = "lambdas", key = "{#code,#action}")
+        @Cacheable(value = "lambdas", key = "{#code,#action}", unless = "@lambdaService.hasLibraryBindings(#code)")
         public CompletableFuture<Object> cachedLambdaCode(@PathVariable("code") String code,
                                                           @PathVariable("action") String action,
                                                           HttpServletRequest req,

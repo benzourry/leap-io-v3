@@ -30,6 +30,7 @@ import org.graalvm.polyglot.*;
 import org.jsoup.Jsoup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cache.CacheManager;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.domain.Page;
@@ -39,6 +40,8 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.script.ScriptException;
 import java.io.*;
@@ -87,6 +90,7 @@ public class LambdaService {
     private final ChatService chatService;
     private final ObjectMapper MAPPER;
     private final LambdaService self;
+    private final CacheManager cacheManager;
 
     @org.springframework.beans.factory.annotation.Value("${instance.scheduler.enabled:true}")
     boolean schedulerEnabled;
@@ -100,7 +104,7 @@ public class LambdaService {
                          BucketRepository bucketRepository,
                          @Lazy ChatService chatService,
                          @Lazy LambdaService lambdaService, ObjectMapper MAPPER,
-                         HttpClient HTTP_CLIENT) {
+                         HttpClient HTTP_CLIENT, CacheManager cacheManager) {
         this.appRepository = appRepository;
         this.lambdaRepository = lambdaRepository;
         this.entryService = entryService;
@@ -119,6 +123,7 @@ public class LambdaService {
         this.self = lambdaService;
         this.MAPPER = MAPPER;
         this.HTTP_CLIENT = HTTP_CLIENT;
+        this.cacheManager = cacheManager;
 
         this.globalHttpBindings = initHttpBindings();
         this.globalIoBindings = initIoBindings();
@@ -458,9 +463,13 @@ public class LambdaService {
     @Transactional
     public Lambda saveLambda(long appId, Lambda lambda, String email) {
         App app = appRepository.getReferenceById(appId);
+        boolean hadLibraries = false;
+        String oldCode = null;
         if (lambda.getId() != null) {
             Lambda existing = lambdaRepository.findById(lambda.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Lambda", "id", lambda.getId()));
+            hadLibraries = hasLibraryBindings(existing);
+            oldCode = existing.getCode();
             Long existingAppId = existing.getAppId();
             if (existing.getApp() != null) existingAppId = existing.getApp().getId();
             if (!Objects.equals(existingAppId, appId)) {
@@ -483,18 +492,26 @@ public class LambdaService {
                 }
             }
             scriptSourceCache.invalidate(lambda.getId());
+            librarySourceCache.invalidate(lambda.getId());
         } else {
             lambda.setEmail(email);
         }
+        validatePlatformLibrary(lambda);
+        resolveLibraries(lambda, appId);
         lambda.setApp(app);
         if (lambda.getBinds() != null) {
             lambda.getBinds().forEach(binding -> binding.setLambda(lambda));
         }
-        return lambdaRepository.save(lambda);
+        Lambda saved = lambdaRepository.save(lambda);
+        if (hadLibraries || hasLibraryBindings(lambda)) {
+            evictLibraryConsumerCacheAfterCommit(oldCode, saved.getCode());
+        }
+        return saved;
     }
 
     public void removeLambda(Long id) {
         scriptSourceCache.invalidate(id);
+        librarySourceCache.invalidate(id);
         lambdaRepository.deleteById(id);
     }
 
@@ -502,8 +519,127 @@ public class LambdaService {
         return lambdaRepository.findByAppId(appId, pageable);
     }
 
+    public record LibrarySummary(Long id, String name, boolean platformWide, Long appId) {}
+
+    @Transactional(readOnly = true)
+    public List<LibrarySummary> findLibraries(long appId) {
+        List<Lambda> libraries = new ArrayList<>(lambdaRepository.findByAppId(appId, Pageable.unpaged()).getContent());
+        lambdaRepository.findPlatformLibraries().stream()
+                .filter(lambda -> !Objects.equals(lambda.getAppId(), appId))
+                .forEach(libraries::add);
+        return libraries.stream()
+                .filter(LambdaService::isLibrary)
+                .filter(lambda -> "js".equals(lambda.getLang()))
+                .map(lambda -> new LibrarySummary(lambda.getId(), lambda.getName(), isPlatformLibrary(lambda), lambda.getAppId()))
+                .toList();
+    }
+
+    private static boolean isLibrary(Lambda lambda) {
+        return lambda.getData() != null && lambda.getData().path("library").asBoolean(false);
+    }
+
+    public static boolean isPlatformLibrary(Lambda lambda) {
+        return lambda != null && lambda.getData() != null && lambda.getData().path("platformLibrary").asBoolean(false);
+    }
+
+    public static void validatePlatformLibrary(Lambda lambda) {
+        if (!isPlatformLibrary(lambda)) return;
+        if (!isLibrary(lambda) || !"js".equals(lambda.getLang())) {
+            throw new IllegalArgumentException("A platform-wide library must be a JavaScript library");
+        }
+        Set<String> commonBindings = Set.of("_mail", "_entry", "_lookup", "_cogna", "_endpoint", "_secret",
+                "_user", "_mapper", "_jsoup", "_krypta", "_live", "_log", "_token", "_sql", "_io",
+                "_util", "_http", "_pdf");
+        for (LambdaBind binding : lambda.getBinds()) {
+            if (!commonBindings.contains(binding.getType()) || binding.getSrcId() != null) {
+                throw new IllegalArgumentException("Platform-wide libraries may only require common service bindings");
+            }
+        }
+    }
+
+    private record LibraryBinding(Lambda library, String variable) {}
+
+    private List<LibraryBinding> resolveLibraries(Lambda caller, long appId) {
+        List<LibraryBinding> libraries = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        Set<String> variables = new HashSet<>();
+        for (LambdaBind binding : caller.getBinds()) {
+            if (!"lambda".equals(binding.getType())) continue;
+            Long id = binding.getSrcId();
+            if (isLibrary(caller)) {
+                throw new IllegalArgumentException("Library lambdas cannot bind other libraries");
+            }
+            if (id == null || Objects.equals(id, caller.getId()) || !seen.add(id)) {
+                throw new IllegalArgumentException("Invalid or duplicate library binding: " + id);
+            }
+            String variable = binding.getParams() == null || binding.getParams().isBlank()
+                    ? "lambda_" + id : binding.getParams();
+            if (!variable.matches("lambda_[0-9]+") || !variables.add(variable)) {
+                throw new IllegalArgumentException("Invalid or duplicate library variable: " + variable);
+            }
+            Lambda library = lambdaRepository.findById(id)
+                    .orElseThrow(() -> new IllegalArgumentException("Library lambda " + id + " not found"));
+            if ((!Objects.equals(library.getAppId(), appId) && !isPlatformLibrary(library))
+                    || !isLibrary(library) || !"js".equals(library.getLang())) {
+                throw new IllegalArgumentException("Lambda " + id + " is not a JavaScript library in this app");
+            }
+            validatePlatformLibrary(library);
+            for (LambdaBind required : library.getBinds()) {
+                if ("lambda".equals(required.getType())) {
+                    throw new IllegalArgumentException("Library lambda " + id + " cannot bind another library");
+                }
+                boolean present = caller.getBinds().stream().anyMatch(candidate ->
+                        Objects.equals(required.getType(), candidate.getType())
+                                && Objects.equals(required.getSrcId(), candidate.getSrcId()));
+                if (!present) {
+                    throw new IllegalArgumentException("Library lambda " + id + " requires binding "
+                            + required.getType() + (required.getSrcId() == null ? "" : "_" + required.getSrcId()));
+                }
+            }
+            libraries.add(new LibraryBinding(library, variable));
+        }
+        return libraries;
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasLibraryBindings(String code) {
+        return lambdaRepository.hasLibraryBindings(code);
+    }
+
+    private static boolean hasLibraryBindings(Lambda lambda) {
+        return lambda.getBinds().stream().anyMatch(binding -> "lambda".equals(binding.getType()));
+    }
+
+    private void evictLibraryConsumerCacheAfterCommit(String oldCode, String newCode) {
+        Runnable evict = () -> {
+            org.springframework.cache.Cache cache = cacheManager.getCache("lambdas");
+            if (cache == null) throw new IllegalStateException("Lambda output cache is unavailable");
+            for (String code : new String[]{oldCode, newCode}) {
+                if (code == null || code.isBlank()) continue;
+                for (String action : List.of("out", "print", "success")) {
+                    cache.evict(List.of(code, action));
+                }
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    evict.run();
+                }
+            });
+        } else {
+            evict.run();
+        }
+    }
+
     public Lambda getLambda(long id) {
         return lambdaRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Lambda", "id", id));
+    }
+
+    public Lambda getLambdaForUpdate(long id) {
+        return lambdaRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lambda", "id", id));
     }
 
@@ -574,6 +710,7 @@ public class LambdaService {
         logger.info("Cleaning up LambdaService resources...");
 
         if (scriptSourceCache != null) scriptSourceCache.invalidateAll();
+        librarySourceCache.invalidateAll();
         if (SHARED_GRAAL_ENGINE != null) SHARED_GRAAL_ENGINE.close();
 
         logger.info("LambdaService cleanup completed");
@@ -588,6 +725,21 @@ public class LambdaService {
             .maximumSize(1000)
             .expireAfterAccess(Duration.ofHours(12))
             .build();
+    private record LibrarySource(String script, Source source) {}
+    private final Cache<Long, LibrarySource> librarySourceCache = Caffeine.newBuilder()
+            .maximumSize(1000)
+            .expireAfterAccess(Duration.ofHours(12))
+            .build();
+
+    private Source getOrBuildLibrarySource(Lambda library) {
+        String script = library.getData().path("f").asText("");
+        return librarySourceCache.asMap().compute(library.getId(), (id, cached) -> {
+            if (cached != null && cached.script().equals(script)) return cached;
+            Source source = Source.newBuilder("js", "(function(exports) {\n" + script + "\n})",
+                    "lambda-library-" + id + ".js").buildLiteral();
+            return new LibrarySource(script, source);
+        }).source();
+    }
 
     private Source getOrBuildLambdaSource(Lambda lambda) {
         return scriptSourceCache.get(lambda.getId(), id -> {
@@ -674,6 +826,7 @@ public class LambdaService {
 
             String email = userPrincipal != null ? userPrincipal.getEmail() : lambda.getEmail();
             String script = lambda.getData().get("f").asText("");
+            List<LibraryBinding> libraries = resolveLibraries(lambda, lambda.getApp().getId());
 
             try (Context ctx = Context.newBuilder("js")
                     .engine(SHARED_GRAAL_ENGINE)
@@ -685,13 +838,15 @@ public class LambdaService {
                     .allowNativeAccess(false)
                     .build()) {
 
-                if (dayjsSource != null && script.contains("dayjs")) {
+                if (dayjsSource != null && (script.contains("dayjs") || libraries.stream()
+                        .anyMatch(binding -> binding.library().getData().path("f").asText("").contains("dayjs")))) {
                     ctx.eval(dayjsSource);
                 }
 
                 Value bindings = ctx.getBindings("js");
                 bindings.putMember("_out", _out);
                 bindings.putMember("_this", lambda);
+                if (isLibrary(lambda)) bindings.putMember("exports", ctx.eval("js", "({__proto__: null})"));
 
                 if (req != null) bindings.putMember("_request", req);
                 if (res != null) bindings.putMember("_response", res);
@@ -845,6 +1000,7 @@ public class LambdaService {
                             };
                             bindings.putMember("_live", Map.of("publish", _pingPublish));
                         }
+                        case "lambda" -> { }
                         default -> logger.warn("Unknown binding type: " + b.getType());
                     }
                 });
@@ -869,6 +1025,12 @@ public class LambdaService {
 
                 bindings.putMember("print", printFn);
                 bindings.putMember("console", Map.of("log", printFn));
+
+                for (LibraryBinding binding : libraries) {
+                    Value exports = ctx.eval("js", "({__proto__: null})");
+                    ctx.eval(getOrBuildLibrarySource(binding.library())).execute(exports);
+                    bindings.putMember(binding.variable(), exports);
+                }
 
                 Value val = ctx.eval(getOrBuildLambdaSource(lambda));
 
