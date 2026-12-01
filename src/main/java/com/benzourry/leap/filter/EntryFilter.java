@@ -382,10 +382,11 @@ public class EntryFilter {
                                 }
                             }
                         } else if (CHECKBOX_TYPES.contains(fieldType)) {
-                            Expression<Boolean> jsonValueBoolean = cb.function("JSON_VALUE", Boolean.class, predRoot, cb.literal("$." + splitField[0]));
+                            // JSON_VALUE returns the text 'true'/'false'; comparing it to a boolean literal (1/0) never matches
+                            Expression<String> boolText = cb.lower(jsonValueString);
                             paramPredicates.add(Boolean.parseBoolean(filterValue)
-                                    ? cb.isTrue(jsonValueBoolean)
-                                    : cb.or(cb.isFalse(jsonValueBoolean), cb.isNull(jsonValueBoolean)));
+                                    ? cb.or(cb.equal(boolText, "true"), cb.equal(boolText, "1"))
+                                    : cb.or(cb.isNull(boolText), cb.equal(boolText, "false"), cb.equal(boolText, "0")));
                         } else if (TEXT_TYPES.contains(fieldType)) {
                             if (fieldFull.contains("~")) {
                                 applyDecoratorPredicate(cb, paramPredicates, splitField[1], filterValue, jsonValueString, null, true, logContext);
