@@ -9,6 +9,7 @@ import com.benzourry.leap.utility.jsonresponse.JsonResponseAwareJsonMessageConve
 import com.benzourry.leap.utility.jsonresponse.JsonResponseSupportFactoryBean;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.web.config.EnableSpringDataWebSupport;
@@ -37,6 +38,7 @@ public class JsonConfig {
             @Override
             public void extendMessageConverters(List<HttpMessageConverter<?>> converters) {
                 objectMapper.configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true);
+                objectMapper.enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
                 MappingJackson2HttpMessageConverter jsonConverter = new JsonResponseAwareJsonMessageConverter();
                 jsonConverter.setObjectMapper(objectMapper);
                 converters.add(0, jsonConverter);

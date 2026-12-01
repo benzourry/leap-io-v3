@@ -58,6 +58,8 @@ As of now, there are **six active instances** of the LEAP App Builder platform:
 
 When using external configuration with the Jackson 2 compatibility module, use the `spring.jackson2.*` prefix for Jackson 2 settings. After changing these settings, rebuild the application and redeploy the WAR; also update any external configuration or environment variables that still use the old prefix.
 
+JSON API responses serialize `java.util.Date` values as Unix epoch milliseconds, including responses using `@JsonResponse` mixins.
+
 ### Setup
 
 ```bash
