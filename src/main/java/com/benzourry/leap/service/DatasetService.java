@@ -112,7 +112,8 @@ public class DatasetService {
     }
 
     public Dataset getDataset(long id) {
-        return datasetRepository.getReferenceById(id);
+        return datasetRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Dataset", "id", id));
     }
 
     public List<Map<String,Long>> saveDsOrder(List<Map<String, Long>> dsItemList) {
