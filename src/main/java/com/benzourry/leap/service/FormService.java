@@ -241,7 +241,8 @@ public class FormService {
         // only run if items have code and have id
         if (item.getCode() != null && item.getId() != null) {
 
-            Item oldItem = itemRepository.getReferenceById(item.getId());
+            Item oldItem = itemRepository.findById(item.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Item", "id", item.getId()));
             oldItem.setLabel(item.getLabel());
             oldItem.setType(item.getType());
             oldItem.setSubType(item.getSubType());
@@ -255,7 +256,8 @@ public class FormService {
     @Transactional
     public SectionItem moveItem(long formId, long siId, long newSectionId, Long sortOrder) {
 
-        SectionItem si = sectionItemRepository.getReferenceById(siId);
+        SectionItem si = sectionItemRepository.findById(siId)
+                .orElseThrow(() -> new ResourceNotFoundException("SectionItem", "id", siId));
 
         Section newSection = sectionRepository.getReferenceById(newSectionId);
 

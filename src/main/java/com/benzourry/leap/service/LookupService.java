@@ -95,7 +95,8 @@ public class LookupService {
     }
 
     public Lookup save(Lookup lookup, Long appId, String email) {
-        App app = appRepository.getReferenceById(appId); // ok
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         lookup.setEmail(email);
         lookup.setApp(app);
         return lookupRepository.save(lookup);

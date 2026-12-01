@@ -39,7 +39,8 @@ public class ScheduleService {
 
 
     public Schedule save(Long appId,Schedule schedule){
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         schedule.setApp(app);
         return scheduleRepository.save(schedule);
     }

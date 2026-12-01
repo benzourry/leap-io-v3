@@ -64,7 +64,8 @@ public class DashboardService {
     }
 
     public Dashboard saveDashboard(long appId, Dashboard dashboard) {
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         dashboard.setApp(app);
         return dashboardRepository.save(dashboard);
     }

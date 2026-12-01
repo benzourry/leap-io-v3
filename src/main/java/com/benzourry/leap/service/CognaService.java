@@ -73,7 +73,8 @@ public class CognaService {
 
 
     public Cogna saveCogna(long appId, Cogna cogna, String email) {
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         cogna.setApp(app);
         if (cogna.getId() == null) {
             cogna.setEmail(email);

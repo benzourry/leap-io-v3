@@ -72,7 +72,8 @@ public class EndpointService {
     }
 
     public Endpoint save(Endpoint endpoint, Long appId, String email){
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         endpoint.setApp(app);
         if (endpoint.getId()==null) {
             endpoint.setEmail(email);

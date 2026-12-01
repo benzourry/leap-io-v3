@@ -463,7 +463,8 @@ public class LambdaService {
 
     @Transactional
     public Lambda saveLambda(long appId, Lambda lambda, String email) {
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         boolean hadLibraries = false;
         String oldCode = null;
         if (lambda.getId() != null) {

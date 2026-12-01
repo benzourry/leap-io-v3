@@ -203,7 +203,7 @@ class LambdaLibraryTest {
         library.getBinds().add(binding("_util", null));
         when(repository.findById(1L)).thenReturn(Optional.of(caller));
         when(repository.findById(2L)).thenReturn(Optional.of(library));
-        when(appRepository.getReferenceById(10L)).thenReturn(caller.getApp());
+        when(appRepository.findById(10L)).thenReturn(Optional.of(caller.getApp()));
         when(repository.save(caller)).thenReturn(caller);
 
         assertSame(caller, service.saveLambda(10, caller, "creator"));
@@ -256,7 +256,7 @@ class LambdaLibraryTest {
         Lambda updated = lambda(1, 10, "", false);
         updated.setCode("consumer");
         when(repository.findById(1L)).thenReturn(Optional.of(existing));
-        when(appRepository.getReferenceById(10L)).thenReturn(existing.getApp());
+        when(appRepository.findById(10L)).thenReturn(Optional.of(existing.getApp()));
         when(repository.save(updated)).thenReturn(updated);
         var cache = cacheManager.getCache("lambdas");
         cache.put(List.of("consumer", "out"), "old");

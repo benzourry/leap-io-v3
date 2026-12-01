@@ -805,7 +805,8 @@ public class AppService {
     }
 
     public CloneRequest status(Long id, String status) {
-        CloneRequest cloneRequest = cloneRequestRepository.getReferenceById(id);
+        CloneRequest cloneRequest = cloneRequestRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("CloneRequest", "id", id));
         cloneRequest.setStatus(status);
         cloneRequest = cloneRequestRepository.save(cloneRequest);
         String[] to = Optional.ofNullable(cloneRequest.getEmail()).orElse("").split(",");
@@ -901,7 +902,8 @@ public class AppService {
     }
 
     public NaviItem moveItem(long siId, long newGroupId, Long sortOrder) {
-        NaviItem si = naviItemRepository.getReferenceById(siId);
+        NaviItem si = naviItemRepository.findById(siId)
+                .orElseThrow(() -> new ResourceNotFoundException("NaviItem", "id", siId));
         NaviGroup newSection = naviGroupRepository.getReferenceById(newGroupId);
 
         si.setGroup(newSection);

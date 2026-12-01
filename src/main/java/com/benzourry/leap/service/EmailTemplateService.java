@@ -43,7 +43,8 @@ public class EmailTemplateService {
      */
     @Transactional
      public EmailTemplate create(EmailTemplate template, Long appId, String email) {
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         if (template.getId() != null) {
             EmailTemplate existing = emailTemplateRepository.findById(template.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("EmailTemplate", "id", template.getId()));

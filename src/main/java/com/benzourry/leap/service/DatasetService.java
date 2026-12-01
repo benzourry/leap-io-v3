@@ -50,7 +50,8 @@ public class DatasetService {
 
     @Transactional
     public Dataset saveDataset(long appId, Dataset dataset){
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         if (dataset.getId() != null) {
             Dataset existing = datasetRepository.findById(dataset.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Dataset", "id", dataset.getId()));

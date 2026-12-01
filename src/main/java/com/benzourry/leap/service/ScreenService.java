@@ -43,7 +43,8 @@ public class ScreenService {
     }
 
     public Screen saveScreen(long appId, Screen screen) {
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
         screen.setApp(app);
         return screenRepository.save(screen);
     }
