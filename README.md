@@ -49,10 +49,14 @@ As of now, there are **six active instances** of the LEAP App Builder platform:
 
 ### Prerequisites
 
-- Java 11 or later
-- Maven (or Gradle)
+- Java 17 or later
+- Maven 3.6.3 or later
+- Tomcat 11 (Servlet 6.1) for WAR deployments
+- GraalVM 25 for native-image builds
 - Database (e.g., PostgreSQL, MySQL)
 - Clone this repository
+
+When using external configuration with the Jackson 2 compatibility module, use the `spring.jackson2.*` prefix for Jackson 2 settings.
 
 ### Setup
 

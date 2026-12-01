@@ -12,7 +12,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.web.config.EnableSpringDataWebSupport;
+import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+import java.util.List;
 
 /**
  *
@@ -28,11 +32,16 @@ public class JsonConfig {
 
 //    @Autowired
     @Bean
-    public MappingJackson2HttpMessageConverter mappingJackson2HttpMessageConverter(ObjectMapper objectMapper) {
-        objectMapper.configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true);
-        MappingJackson2HttpMessageConverter jsonConverter = new JsonResponseAwareJsonMessageConverter();
-        jsonConverter.setObjectMapper(objectMapper);
-        return jsonConverter;
+    public WebMvcConfigurer jsonMessageConverter(ObjectMapper objectMapper) {
+        return new WebMvcConfigurer() {
+            @Override
+            public void extendMessageConverters(List<HttpMessageConverter<?>> converters) {
+                objectMapper.configure(JsonParser.Feature.ALLOW_UNQUOTED_FIELD_NAMES, true);
+                MappingJackson2HttpMessageConverter jsonConverter = new JsonResponseAwareJsonMessageConverter();
+                jsonConverter.setObjectMapper(objectMapper);
+                converters.add(0, jsonConverter);
+            }
+        };
     }
 
     /* For JSONMixin */
