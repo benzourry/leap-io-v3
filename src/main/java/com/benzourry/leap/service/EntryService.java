@@ -3115,7 +3115,7 @@ public class EntryService {
     }
 
     @Async("asyncExec")
-    @Transactional(readOnly = true)
+    @Transactional
     public CompletableFuture<Map<String, Object>> execVal(Long formId, String field, String section, Long tierId, boolean force) {
         Map<String, Object> data = new HashMap<>();
 
@@ -3334,6 +3334,7 @@ public class EntryService {
         } catch (Exception e) {
             TenantLogger.error(app.getId(), "form", form.getId(), "Error in execVal: " + e.getMessage());
             logger.error("Error in execVal for form {}: {}", form.getId(), e.getMessage(), e);
+            errors.add("Execution failed: " + e.getMessage());
         }
 
         if (!errors.isEmpty()) {
