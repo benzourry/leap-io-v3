@@ -10,13 +10,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Index;
-import jakarta.persistence.NamedQuery;
 import jakarta.persistence.Table;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
-import org.hibernate.annotations.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.NotFound;
+import org.hibernate.annotations.NotFoundAction;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
+import org.hibernate.annotations.SQLDelete;
+import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
 import java.util.Date;
@@ -38,12 +43,7 @@ import java.util.Map;
 })
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @SQLDelete(sql = "UPDATE entry SET deleted = true, deleted_date = CURRENT_TIMESTAMP WHERE id = ?") //hibernate specific
-@Loader(namedQuery = "findEntryById")
-@NamedQuery(
-        name = "findEntryById",
-        query = "select e from Entry e where e.deleted = false and e.id = ?1"
-)
-@Where(clause = "deleted = false") //hibernate specific
+@SQLRestriction("deleted = false")
 @ToString(exclude = {"prevEntry"})
 public class Entry extends AuditableEntity{
 

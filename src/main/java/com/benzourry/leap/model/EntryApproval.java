@@ -4,12 +4,17 @@ import com.benzourry.leap.utility.audit.AuditableEntity;
 import com.fasterxml.jackson.annotation.JsonBackReference;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
-import jakarta.persistence.NamedQuery;
 import jakarta.persistence.Table;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
-import org.hibernate.annotations.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.NotFound;
+import org.hibernate.annotations.NotFoundAction;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
+import org.hibernate.annotations.SQLDelete;
+import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
 import java.util.Date;
@@ -24,12 +29,7 @@ import java.util.Date;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 // Mn enabled soft-delete ctok, entry xpat delete - no centry entity with id ??? exist
 @SQLDelete(sql = "UPDATE entry_approval SET deleted = true WHERE id = ?") //hibernate specific
-@Loader(namedQuery = "findEntryApprovalById")
-@NamedQuery(
-        name = "findEntryApprovalById",
-        query = "select ea from EntryApproval ea where ea.deleted = false and ea.id = ?1"
-)
-@Where(clause = "deleted = false") //hibernate specific
+@SQLRestriction("deleted = false")
 public class EntryApproval extends AuditableEntity {
 
     @Id
