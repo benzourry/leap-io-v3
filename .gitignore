@@ -13,6 +13,7 @@
 /src/main/resources/application-lbas.properties
 /src/main/resources/application-leapmy.properties
 /src/main/resources/application-localhost.properties
+/src/main/resources/application-localhost-surface.properties
 /src/main/resources/application-zbackup-ori.properties
 /src/main/resources/application-alpha.properties
 /src/main/resources/application-lda.properties
