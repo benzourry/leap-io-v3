@@ -63,7 +63,6 @@ public class MetaTrail {
 
     @CreatedDate // 2. ADD THIS
     @Column(name = "TIMESTAMP", updatable = false)
-    @Temporal(TemporalType.TIMESTAMP)
     private Date timestamp;
 
     public MetaTrail() {

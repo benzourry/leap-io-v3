@@ -50,6 +50,5 @@ public class AppLog {
     private String email; // lambda, cogna, entry
 
     @Column(name = "TIMESTAMP")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date timestamp;
 }

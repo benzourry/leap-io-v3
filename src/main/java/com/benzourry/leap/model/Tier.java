@@ -101,7 +101,7 @@ public class Tier extends AuditableMetaEntity implements Serializable {
     Section section;
 
     @OneToMany(cascade = CascadeType.ALL, mappedBy = "tier", orphanRemoval = true, fetch = FetchType.LAZY)
-    @MapKeyColumn(name = "code")
+    @MapKey(name = "code")
     @JsonManagedReference("tier-actions")
     @OrderBy("sortOrder ASC")
     private Map<String, TierAction> actions = new HashMap<>();

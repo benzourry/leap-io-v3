@@ -16,6 +16,7 @@ import java.util.Date;
 @Service
 public class TokenProvider {
 
+    private static final long DEFAULT_TOKEN_EXPIRATION_MSEC = 24 * 60 * 60 * 1000L;
     private static final Logger logger = LoggerFactory.getLogger(TokenProvider.class);
     private AppProperties appProperties;
     static String SECRET;
@@ -36,14 +37,19 @@ public class TokenProvider {
         UserPrincipal userPrincipal = (UserPrincipal) authentication.getPrincipal();
 
         Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + appProperties.getAuth().getTokenExpirationMsec());
+        Date expiryDate = new Date(now.getTime() + getTokenExpirationMsec());
 
         return Jwts.builder()
                 .setSubject(Long.toString(userPrincipal.getId()))
-//                .setIssuedAt(new Date()) // why this is commented?
-               // .setExpiration(expiryDate)
+                .setIssuedAt(now)
+                .setExpiration(expiryDate)
                 .signWith(SECRET_KEY, Jwts.SIG.HS256)
                 .compact();
+    }
+
+    public long getTokenExpirationMsec() {
+        long configuredExpiration = appProperties.getAuth().getTokenExpirationMsec();
+        return configuredExpiration > 0 ? configuredExpiration : DEFAULT_TOKEN_EXPIRATION_MSEC;
     }
 
     public Long getUserIdFromToken(String token) {

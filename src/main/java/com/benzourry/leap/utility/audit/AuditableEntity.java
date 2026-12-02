@@ -31,12 +31,10 @@ public abstract class AuditableEntity extends BaseEntity {
 
 
     @Column(name = "CREATED_DATE", updatable = false)
-    @Temporal(TemporalType.TIMESTAMP)
     @CreatedDate
     private Date createdDate;
 
     @Column(name = "MODIFIED_DATE")
-    @Temporal(TemporalType.TIMESTAMP)
     @LastModifiedDate
     private Date modifiedDate;
 
@@ -60,7 +58,6 @@ public abstract class AuditableEntity extends BaseEntity {
     private boolean deleted;
 
     @Column(name = "DELETED_DATE")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date deletedDate;
 
 

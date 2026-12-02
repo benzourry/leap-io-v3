@@ -38,7 +38,6 @@ public class EntryAttachment {
     String sMessage; // Threat Found! / File OK
     String sStatus; // OK, FAILED,
 
-    @Temporal(TemporalType.TIMESTAMP)
     Date timestamp;
 
     Long itemId;

@@ -61,7 +61,6 @@ public class EntryApproval extends AuditableEntity {
     private String remark;
 
     @Column(name = "TIMESTAMP")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date timestamp;
 
     @JoinColumn(name = "APPROVER")

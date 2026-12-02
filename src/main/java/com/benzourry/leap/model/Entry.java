@@ -99,11 +99,9 @@ public class Entry extends AuditableEntity{
     private Long finalTierId;
 
     @Column(name = "SUBMISSION_DATE")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date submissionDate;
 
     @Column(name = "RESUBMISSION_DATE")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date resubmissionDate;
 
     @Column(name = "CURRENT_EDIT")

@@ -1,5 +1,6 @@
 package com.benzourry.leap.config;
 
+import com.benzourry.leap.security.AuthCookieUtils;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -37,7 +38,7 @@ public class LogoutSuccessHandler extends SimpleUrlLogoutSuccessHandler {
 
     public void onLogoutSuccess(HttpServletRequest request, HttpServletResponse response, Authentication authentication) throws IOException, ServletException {
 
-        response.setHeader("Access-Control-Allow-Origin", "*");
+        AuthCookieUtils.clearAuthCookie(request, response);
 
         String redirectUri = request.getContextPath() + "/login?logout";
 

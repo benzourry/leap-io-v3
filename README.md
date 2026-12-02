@@ -60,6 +60,10 @@ When using external configuration with the Jackson 2 compatibility module, use t
 
 JSON API responses serialize `java.util.Date` values as Unix epoch milliseconds, including responses using `@JsonResponse` mixins.
 
+Browser authentication uses the `leap_auth` HttpOnly cookie. Configure `app.oauth2.authorized-redirect-uris` with the frontend callback URLs for every deployed frontend; their origins are also used to restrict credentialed CORS and browser state-changing requests. Production deployments must terminate HTTPS correctly so the auth cookie is marked `Secure`.
+
+JWTs use `app.auth.token-expiration-msec`; when unset or non-positive, the backend defaults to 24 hours. The authentication cookie expires with the JWT.
+
 ### Setup
 
 ```bash

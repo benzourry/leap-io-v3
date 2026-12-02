@@ -1,27 +1,34 @@
 package com.benzourry.leap.config;
 
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.servlet.config.annotation.CorsRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.util.List;
 
 @Configuration
 //@EnableWebMvc
-public class WebMvcConfig implements WebMvcConfigurer {
+public class WebMvcConfig {
 
-    private final long MAX_AGE_SECS = 3600;
+    private final AuthorizedOriginPolicy authorizedOriginPolicy;
 
-    @Override
-    public void addCorsMappings(CorsRegistry registry) {
-        registry.addMapping("/**")
-                .allowedOriginPatterns("*") // SpringBoot2.4.0 [allowedOriginPatterns]代替[allowedOrigins]
-                .allowedMethods("*")
-                .allowedHeaders("*")
-                .maxAge(3600)
-                .allowCredentials(true);
-//        .allowedOriginPatterns("*")
-//        .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-//        .allowedHeaders("*")
-////        .allowCredentials(true)
-//        .maxAge(MAX_AGE_SECS);
+    public WebMvcConfig(AuthorizedOriginPolicy authorizedOriginPolicy) {
+        this.authorizedOriginPolicy = authorizedOriginPolicy;
+    }
+
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration configuration = new CorsConfiguration();
+        configuration.setAllowedOriginPatterns(authorizedOriginPolicy.getOriginPatterns());
+        configuration.setAllowedMethods(List.of("*"));
+        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setMaxAge(3600L);
+        configuration.setAllowCredentials(true);
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
+        return source;
     }
 }

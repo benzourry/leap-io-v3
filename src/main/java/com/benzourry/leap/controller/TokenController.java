@@ -5,9 +5,11 @@ import com.benzourry.leap.model.AppUser;
 import com.benzourry.leap.model.User;
 import com.benzourry.leap.model.UserGroup;
 import com.benzourry.leap.payload.AuthResponse;
+import com.benzourry.leap.payload.ProviderTokenRequest;
 import com.benzourry.leap.repository.AppUserRepository;
 import com.benzourry.leap.repository.UserRepository;
 import com.benzourry.leap.security.CurrentUser;
+import com.benzourry.leap.security.AuthCookieUtils;
 import com.benzourry.leap.security.TokenProvider;
 import com.benzourry.leap.security.UserPrincipal;
 import com.benzourry.leap.security.oauth2.CustomOAuth2UserService;
@@ -23,10 +25,14 @@ import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.*;
+import java.time.Duration;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 @Controller
 @RequestMapping("/token")
@@ -55,8 +61,21 @@ public class TokenController {
 
     @GetMapping("/get")
     public ResponseEntity<?> authenticateUsingAccessToken(@RequestParam("access_token") String access_token,
-                                                          @RequestParam("provider") String provider) {
+                                                          @RequestParam("provider") String provider,
+                                                          HttpServletRequest request,
+                                                          HttpServletResponse response) {
+        return createProviderSession(access_token, provider, request, response);
+    }
 
+    @org.springframework.web.bind.annotation.PostMapping("/get")
+    public ResponseEntity<?> exchangeProviderToken(@RequestBody ProviderTokenRequest tokenRequest,
+                                                   HttpServletRequest request,
+                                                   HttpServletResponse response) {
+        return createProviderSession(tokenRequest.accessToken(), tokenRequest.provider(), request, response);
+    }
+
+    private ResponseEntity<?> createProviderSession(String access_token, String provider,
+                                                    HttpServletRequest request, HttpServletResponse response) {
         OAuth2AccessToken accessToken = new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, access_token,null,null);
 
         OAuth2User user = customOAuth2UserService.loadUser(new OAuth2UserRequest(clientRegistrationRepository.findByRegistrationId(provider), accessToken ));
@@ -67,6 +86,8 @@ public class TokenController {
         SecurityContextHolder.getContext().setAuthentication(authenticationToken);
 
         String token = tokenProvider.createToken(authenticationToken);
+        AuthCookieUtils.addAuthCookie(request, response, token,
+                Duration.ofMillis(tokenProvider.getTokenExpirationMsec()));
 
         Map<String, Object> rval = new HashMap<>();
 
@@ -96,11 +117,15 @@ public class TokenController {
     @GetMapping("/by-apikey")
     public ResponseEntity<?> authenticateUsingApiKey(@RequestParam("api_key") String api_key,
                                                      Authentication authentication,
-                                                     @CurrentUser UserPrincipal userPrincipal) {
+                                                     @CurrentUser UserPrincipal userPrincipal,
+                                                     HttpServletRequest request,
+                                                     HttpServletResponse response) {
 
         Map<String, Object> rval = new HashMap<>();
 
         String token = tokenProvider.createToken(authentication);
+        AuthCookieUtils.addAuthCookie(request, response, token,
+                Duration.ofMillis(tokenProvider.getTokenExpirationMsec()));
 
         rval.put("auth", new AuthResponse(token));
 

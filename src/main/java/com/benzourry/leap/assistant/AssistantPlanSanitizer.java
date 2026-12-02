@@ -65,6 +65,7 @@ final class AssistantPlanSanitizer {
             "remove_screen_action",
             "update_screen",
             "remove_screen",
+            "create_krypta_contract",
             "create_lambda",
             "update_lambda",
             "remove_lambda",
@@ -423,6 +424,8 @@ final class AssistantPlanSanitizer {
                 return List.of("screenRef");
             case "remove_screen":
                 return List.of("screenRef");
+            case "create_krypta_contract":
+                return List.of("name", "source");
             case "create_lambda":
                 return List.of("name", "source");
             case "update_lambda":

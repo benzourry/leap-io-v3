@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.FormHttpMessageConverter;
@@ -40,6 +41,7 @@ import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.logout.LogoutFilter;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.HtmlUtils;
@@ -69,6 +71,7 @@ public class SecurityFilterConfig {
     private final ImpersonationFilter impersonationFilter;
 
     private final DynamicOauth2ProviderRepository dynamicOauth2ProviderRepository;
+    private final OriginValidationFilter originValidationFilter;
 
     private static final String AUTHORIZE_PATH = "/oauth2/authorize/";
 
@@ -79,7 +82,8 @@ public class SecurityFilterConfig {
                                 OAuth2AuthenticationFailureHandler oAuth2AuthenticationFailureHandler,
                                 ApiKeyAuthFilter authFilter,
                                 ImpersonationFilter impersonationFilter,
-                                DynamicOauth2ProviderRepository dynamicOauth2ProviderRepository) {
+                                DynamicOauth2ProviderRepository dynamicOauth2ProviderRepository,
+                                OriginValidationFilter originValidationFilter) {
         this.customUserDetailsService = customUserDetailsService;
         this.customOAuth2UserService = customOAuth2UserService;
         this.clientRegistrationRepository = clientRegistrationRepository;
@@ -88,6 +92,7 @@ public class SecurityFilterConfig {
         this.authFilter = authFilter;
         this.impersonationFilter = impersonationFilter;
         this.dynamicOauth2ProviderRepository = dynamicOauth2ProviderRepository;
+        this.originValidationFilter = originValidationFilter;
     }
 
     @Bean
@@ -98,6 +103,14 @@ public class SecurityFilterConfig {
     @Bean
     public HttpCookieOAuth2AuthorizationRequestRepository cookieAuthorizationRequestRepository() {
         return new HttpCookieOAuth2AuthorizationRequestRepository();
+    }
+
+    @Bean
+    public FilterRegistrationBean<OriginValidationFilter> originValidationFilterRegistration() {
+        FilterRegistrationBean<OriginValidationFilter> registration =
+                new FilterRegistrationBean<>(originValidationFilter);
+        registration.setEnabled(false);
+        return registration;
     }
 
     @Bean
@@ -187,6 +200,7 @@ public class SecurityFilterConfig {
         // Must run before Spring's redirect filter, which would otherwise issue a 302 for providers we handle
         http.addFilterBefore(postAuthorizationFilter, OAuth2AuthorizationRequestRedirectFilter.class);
 
+        http.addFilterBefore(originValidationFilter, LogoutFilter.class);
         http.addFilterBefore(tokenAuthenticationFilter(), UsernamePasswordAuthenticationFilter.class);
         http.addFilterBefore(authFilter, UsernamePasswordAuthenticationFilter.class);
         // Intercepts the fully authenticated user and swaps the context if impersonation headers exist

@@ -53,7 +53,6 @@ public class EntryApprovalTrail extends BaseEntity {
     private String remark;
 
     @Column(name = "TIMESTAMP")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date timestamp;
 
     @JoinColumn(name = "EMAIL")

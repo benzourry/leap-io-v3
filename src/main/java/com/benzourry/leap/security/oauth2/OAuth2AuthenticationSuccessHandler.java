@@ -3,6 +3,7 @@ package com.benzourry.leap.security.oauth2;
 import com.benzourry.leap.config.AppProperties;
 import com.benzourry.leap.exception.BadRequestException;
 import com.benzourry.leap.security.TokenProvider;
+import com.benzourry.leap.security.AuthCookieUtils;
 import com.benzourry.leap.utility.CookieUtils;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -16,6 +17,7 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Optional;
 
 @Component
@@ -60,10 +62,10 @@ public class OAuth2AuthenticationSuccessHandler extends SimpleUrlAuthenticationS
         String targetUrl = redirectUri.orElse(getDefaultTargetUrl());
 
         String token = tokenProvider.createToken(authentication);
+        AuthCookieUtils.addAuthCookie(request, response, token,
+                Duration.ofMillis(tokenProvider.getTokenExpirationMsec()));
 
-        return UriComponentsBuilder.fromUriString(targetUrl)
-                .queryParam("token", token)
-                .build().toUriString();
+        return targetUrl;
     }
 
     protected void clearAuthenticationAttributes(HttpServletRequest request, HttpServletResponse response) {

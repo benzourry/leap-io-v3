@@ -50,11 +50,9 @@ public class User extends BaseEntity {
     private JsonNode attributes;
 
     @Column(name = "FIRST_LOGIN")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date firstLogin;
 
     @Column(name = "LAST_LOGIN")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date lastLogin;
 
 //    @NotNull

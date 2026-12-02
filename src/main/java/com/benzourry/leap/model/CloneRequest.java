@@ -40,11 +40,9 @@ public class CloneRequest {
     String status; // pending, activated, rejected
 
     @Column(name = "FIRST_LOGIN")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date firstLogin;
 
     @Column(name = "LAST_LOGIN")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date lastLogin;
 
     @JoinColumn(name = "APP", referencedColumnName = "ID")

@@ -33,13 +33,11 @@ public abstract class AuditableMetaEntity extends BaseEntity {
 
     @JsonIgnore
     @Column(name = "CREATED_DATE", updatable = false)
-    @Temporal(TemporalType.TIMESTAMP)
     @CreatedDate
     private Date createdDate;
 
     @JsonIgnore
     @Column(name = "MODIFIED_DATE")
-    @Temporal(TemporalType.TIMESTAMP)
     @LastModifiedDate
     private Date modifiedDate;
 

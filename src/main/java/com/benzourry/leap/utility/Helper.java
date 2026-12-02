@@ -698,7 +698,7 @@ public class Helper {
         }else if (org.springframework.util.StringUtils.hasText(bearerToken) && bearerToken.startsWith("ApiKey ")) {
             return bearerToken.substring(7);
         }
-        return null;
+        return com.benzourry.leap.security.AuthCookieUtils.getAuthCookie(request).orElse(null);
     }
 
     public static XSSFWorkbook readExcel(Path path){

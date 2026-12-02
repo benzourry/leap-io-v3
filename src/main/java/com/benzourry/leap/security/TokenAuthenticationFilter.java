@@ -56,7 +56,11 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
         String bearerToken = request.getHeader("Authorization");
         if (StringUtils.hasText(bearerToken) && bearerToken.startsWith("Bearer ")) {
             return bearerToken.substring(7);
-        }else if(request.getParameter("token")!=null){ //  && "local".equals(request.getParameter("provider")) && request.getParameter("provider")==null && "local".equals(request.getParameter("provider"))
+        } else if (AuthCookieUtils.getAuthCookie(request)
+                .filter(cookieValue -> cookieValue.chars().filter(character -> character == '.').count() == 2)
+                .isPresent()) {
+            return AuthCookieUtils.getAuthCookie(request).orElseThrow();
+        } else if(request.getParameter("token")!=null){
             return request.getParameter("token");
         }
         return null;

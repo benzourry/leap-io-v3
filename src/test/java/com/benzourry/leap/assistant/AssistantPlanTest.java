@@ -46,6 +46,30 @@ class AssistantPlanTest {
     }
 
     @Test
+    void acceptsCompleteKryptaContractAndDropsMissingSource() throws Exception {
+        ObjectNode out = sanitize("""
+                {"actions": [
+                  {"id": "contract", "kind": "create_krypta_contract",
+                   "payload": {"name": "Registry", "source": "pragma solidity 0.8.19; contract Registry {}"}},
+                  {"id": "missing", "kind": "create_krypta_contract", "payload": {"name": "Missing"}}
+                ]}
+                """, false, 60);
+        assertEquals(1, out.path("actions").size());
+        assertEquals("create_krypta_contract", out.path("actions").get(0).path("kind").asText());
+        assertEquals("pragma solidity 0.8.19; contract Registry {}",
+                out.path("actions").get(0).path("payload").path("source").asText());
+        assertEquals(1, out.path("warnings").size());
+    }
+
+    @Test
+    void promptsForKryptaContractWithSupportedSolidityVersion() {
+        String prompt = AssistantPrompts.systemPrompt(new AssistantProperties(), true, null, null);
+        assertTrue(prompt.contains("create_krypta_contract"));
+        assertTrue(prompt.contains("pragma solidity 0.8.19;"));
+        assertTrue(prompt.contains("does not compile or deploy"));
+    }
+
+    @Test
     void dropsStepsThatCannotBeExecuted() throws Exception {
         ObjectNode out = sanitize("""
                 {"message": "ok", "actions": [
@@ -338,6 +362,13 @@ class AssistantPlanTest {
 
         String blocking = AssistantPrompts.systemPrompt(properties, false, null, null);
         assertFalse(blocking.contains(AssistantPrompts.PLAN_MARKER));
+    }
+
+    @Test
+    void screenActionReferencesAreExplainedEvenWithCustomRules() {
+        String prompt = AssistantPrompts.systemPrompt(new AssistantProperties(), false, null, "Custom rules");
+        assertTrue(prompt.contains("{{$go['$open_form']}}"));
+        assertTrue(prompt.contains("never labels or"));
     }
 
     @Test

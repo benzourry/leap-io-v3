@@ -9,14 +9,19 @@ import com.benzourry.leap.model.Notification;
 import com.benzourry.leap.model.User;
 import com.benzourry.leap.payload.*;
 import com.benzourry.leap.repository.AppRepository;
+import com.benzourry.leap.repository.ApiKeyRepository;
 import com.benzourry.leap.repository.UserRepository;
 import com.benzourry.leap.security.CurrentUser;
+import com.benzourry.leap.security.AuthCookieUtils;
 import com.benzourry.leap.security.TokenProvider;
 import com.benzourry.leap.security.UserPrincipal;
 import com.benzourry.leap.service.MailService;
 import com.benzourry.leap.service.NotificationService;
 import com.benzourry.leap.utility.Helper;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -29,6 +34,8 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import java.net.URI;
 import java.util.Date;
 import java.util.Optional;
+import java.time.Duration;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/auth")
@@ -36,6 +43,7 @@ public class AuthController {
 
     private final AuthenticationManager authenticationManager;
     private final UserRepository userRepository;
+    private final ApiKeyRepository apiKeyRepository;
     private final AppRepository appRepository;
     private final PasswordEncoder passwordEncoder;
     private final TokenProvider tokenProvider;
@@ -44,6 +52,7 @@ public class AuthController {
 
     public AuthController(AuthenticationManager authenticationManager,
                           UserRepository userRepository,
+                          ApiKeyRepository apiKeyRepository,
                           PasswordEncoder passwordEncoder,
                           TokenProvider tokenProvider,
                           AppRepository appRepository,
@@ -51,6 +60,7 @@ public class AuthController {
                           MailService mailService){
         this.authenticationManager = authenticationManager;
         this.userRepository = userRepository;
+        this.apiKeyRepository = apiKeyRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.appRepository = appRepository;
@@ -59,7 +69,9 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<?> authenticateUser(@RequestBody @Valid LoginRequest loginRequest) {
+    public ResponseEntity<?> authenticateUser(@RequestBody @Valid LoginRequest loginRequest,
+                                              HttpServletRequest request,
+                                              HttpServletResponse response) {
 
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
@@ -71,7 +83,48 @@ public class AuthController {
         SecurityContextHolder.getContext().setAuthentication(authentication);
 
         String token = tokenProvider.createToken(authentication);
+        AuthCookieUtils.addAuthCookie(request, response, token,
+                Duration.ofMillis(tokenProvider.getTokenExpirationMsec()));
         return ResponseEntity.ok(new AuthResponse(token));
+    }
+
+    @GetMapping("/session")
+    public ResponseEntity<?> getSession(HttpServletRequest request, HttpServletResponse response) {
+        String credential = AuthCookieUtils.getAuthCookie(request).orElse(null);
+        if (credential == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (isJwt(credential) && tokenProvider.validateToken(credential)) {
+            return ResponseEntity.ok(new AuthResponse(credential));
+        }
+        if (apiKeyRepository.countByApiKey(credential) > 0) {
+            return ResponseEntity.ok(Map.of("apiKey", credential));
+        }
+        AuthCookieUtils.clearAuthCookie(request, response);
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    }
+
+    @PostMapping("/session")
+    public ResponseEntity<?> establishSession(@RequestBody AuthSessionRequest sessionRequest,
+                                              HttpServletRequest request,
+                                              HttpServletResponse response) {
+        String token = sessionRequest.accessToken();
+        if (token != null && tokenProvider.validateToken(token)) {
+            AuthCookieUtils.addAuthCookie(request, response, token,
+                    Duration.ofMillis(tokenProvider.getTokenExpirationMsec()));
+            return ResponseEntity.ok(new AuthResponse(token));
+        }
+
+        String apiKey = sessionRequest.apiKey();
+        if (apiKey != null && apiKeyRepository.countByApiKey(apiKey) > 0) {
+            AuthCookieUtils.addAuthCookie(request, response, apiKey, Duration.ofHours(24));
+            return ResponseEntity.ok(Map.of("apiKey", apiKey));
+        }
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    }
+
+    private boolean isJwt(String credential) {
+        return credential.chars().filter(character -> character == '.').count() == 2;
     }
 
     @PostMapping("/remove")

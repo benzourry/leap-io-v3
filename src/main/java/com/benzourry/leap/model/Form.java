@@ -94,11 +94,9 @@ public class Form extends AuditableMetaEntity implements Trailable {
     Form prev;
 
     @Column(name = "START_DATE")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date startDate;
 
     @Column(name = "END_DATE")
-    @Temporal(TemporalType.TIMESTAMP)
     private Date endDate;
 
 
@@ -132,7 +130,7 @@ public class Form extends AuditableMetaEntity implements Trailable {
     boolean showIndex; // untuk index accordion / tabpane
 
     @OneToMany(cascade = CascadeType.ALL, mappedBy = "form", orphanRemoval = true, fetch = FetchType.LAZY)
-    @MapKeyColumn(name = "code")
+    @MapKey(name = "code")
     @JsonManagedReference("form-items")
     private Map<String, Item> items = new HashMap<>();
 

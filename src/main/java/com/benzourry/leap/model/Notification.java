@@ -55,7 +55,6 @@ public class Notification implements Serializable{
     Long emailTemplateId;
 
     @Column(name = "TIMESTAMP")
-    @Temporal(TemporalType.TIMESTAMP)
     Date timestamp;
 
     @Column(name = "STATUS")

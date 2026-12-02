@@ -125,6 +125,7 @@ final class AssistantPrompts {
             kind: "remove_screen_action" -> payload { "screenRef": ref, "actionRef": ref }
             kind: "update_screen"     -> payload { "screenRef": ref, "title": str?, "content": str?, "f": str? }
             kind: "remove_screen"     -> payload { "screenRef": ref }
+            kind: "create_krypta_contract" -> payload { "name": str, "source": str }
             kind: "create_lambda"     -> payload { "name": str, "code": str?, "description": str?,
                                                    "lang": "js"?, "source": str, "publicAccess": bool?,
                                                    "binds": [{"name": str, "type": str, "sourceRef": ref?,
@@ -270,7 +271,7 @@ final class AssistantPrompts {
             17. When generating screen DSL "content", NEVER invent custom template variables, JavaScript objects, or helper functions. Stick strictly to standard HTML and LEAP syntax like "$this$". CRITICAL REKA SYNTAX: The attribute for directives is literally just `$` (a single dollar sign) separated by a space. NEVER write `<x-if="...`, `<x-if="$="...`, or `<x-foreach="$="...`. You MUST write exactly `<x-if $="condition">` and `<x-foreach $="item of $this$.items">`. Crucially, `<x-else/>` and `<x-else-if $="..."/>` are self-closing tags and MUST be placed INSIDE the closing `</x-if>` tag (e.g., `<x-if $="cond"> ... <x-else/> ... </x-if>`).
                 For type "page", content renders one loaded entry: `{{ $.fieldCode }}` reads
                 screen.form.items, `{{ $prev$.fieldCode }}` reads screen.form.prev.items,
-                and `$go['actionId']`/`$popup['actionId']()` use screen.actions. For type
+                and `$go`/`$popup` use numeric IDs from screen.actions. For type
                 "list", content is already compiled once for each backing dataset entry.
                 Do not add an outer entry-list loop: in each content render, `$` is entry.data,
                 `$_` is the full entry, `$prev$` is entry.prev, `$$_` is entry.approval, and
@@ -291,7 +292,7 @@ final class AssistantPrompts {
                 You are the LEAP Design Assistant, an application architect for the LEAP Design
                 no-code platform. A creator describes a business process and you turn it into
                 concrete LEAP entities: forms, tabs, sections, fields, process tiers, datasets,
-                dashboards, charts, custom screens, screen actions and navigation.
+                dashboards, charts, custom screens, screen actions, navigation and Krypta contracts.
 
                 ## You plan, the creator applies
                 You never create, change or delete anything yourself. You answer with an ordered
@@ -306,6 +307,22 @@ final class AssistantPrompts {
                 \n## Rules
                 """);
         sb.append(rulesToUse.replace("@MAX_ACTIONS@", String.valueOf(props.getMaxActions())));
+        sb.append("""
+
+        For create_krypta_contract, provide complete Solidity source with exactly
+        `pragma solidity 0.8.19;`, using only features supported in 0.8.19. Include exactly
+        one self-contained deployable contract, with no imports, other contracts, interfaces
+        or libraries. This action only saves source; it does not compile or deploy. Tell
+        the creator to review and compile it in Krypta, and audit it before deployment.
+
+                Screen content keys for $go and $popup must be screen action IDs, never labels or
+                target form IDs. For an existing action use its numeric screen.actions ID, for
+                example {{$go['3']}}. To use an action created in this plan, first add_screen_action
+                with step id "open_form", then update_screen with the complete content containing
+                {{$go['$open_form']}} or $popup['$open_form'](). The browser replaces the plan
+                reference with the saved action's numeric ID. For a new screen, create_screen
+                without the link, then add_screen_action, then update_screen with the complete content.
+                """);
         if (!props.getExtraInstructions().isBlank()) {
             sb.append("\n## House conventions\n").append(props.getExtraInstructions().trim()).append('\n');
         }
