@@ -120,9 +120,12 @@ class UserAssistantRuntimeControllerTest {
         var response = controller.availability(1L, principal);
         assertTrue(response.enabled());
         assertEquals("Helper", response.name());
+        assertEquals(Map.of("form", List.of(10L), "dataset", List.of(10L)), response.resources());
         assertFalse(response.toString().contains("secret"));
         settings(false, true, List.of(10L));
-        assertFalse(controller.availability(1L, principal).enabled());
+        var disabled = controller.availability(1L, principal);
+        assertFalse(disabled.enabled());
+        assertEquals(Map.of(), disabled.resources());
     }
 
     @Test

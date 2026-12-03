@@ -60,7 +60,7 @@ import java.util.LinkedHashMap;
 public class UserAssistantRuntimeController {
     private static final Logger logger = LoggerFactory.getLogger(UserAssistantRuntimeController.class);
     public record Availability(boolean enabled, String name, String greeting, Map<String, Boolean> capabilities,
-                               List<String> profileFields) {}
+                               Map<String, List<Long>> resources, List<String> profileFields) {}
     public record Question(String resourceType, Long resourceId, String prompt, String visibleText,
                            List<AssistantDtos.ChatMessage> history, boolean includeProfile,
                            List<AssistantDtos.Attachment> attachments, String formAction, Long entryId) {
@@ -149,10 +149,11 @@ public class UserAssistantRuntimeController {
         checkUser(appId, principal);
         UserAssistantConfig config = configs.findById(appId).orElse(null);
         if (config == null || config.getConfig() == null || !config.getConfig().path("enabled").asBoolean(false)) {
-            return new Availability(false, null, null, Map.of(), List.of());
+            return new Availability(false, null, null, Map.of(), Map.of(), List.of());
         }
         var settings = mapper.convertValue(config.getConfig(), UserAssistantConfigController.Settings.class);
-        return new Availability(true, settings.name(), settings.greeting(), settings.capabilities(), profileFields(settings));
+        return new Availability(true, settings.name(), settings.greeting(), settings.capabilities(),
+                settings.resources() == null ? Map.of() : settings.resources(), profileFields(settings));
     }
 
     @PostMapping("/chat")
