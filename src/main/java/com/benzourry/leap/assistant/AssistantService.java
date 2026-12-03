@@ -4,7 +4,13 @@ import com.benzourry.leap.repository.KeyValueRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.itextpdf.text.pdf.PdfAnnotation;
+import com.itextpdf.text.pdf.PdfArray;
+import com.itextpdf.text.pdf.PdfDictionary;
+import com.itextpdf.text.pdf.PdfName;
+import com.itextpdf.text.pdf.PdfNumber;
 import com.itextpdf.text.pdf.PdfReader;
+import com.itextpdf.text.pdf.PdfString;
 import com.itextpdf.text.pdf.parser.PdfTextExtractor;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
@@ -17,11 +23,21 @@ import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import org.apache.tika.exception.TikaException;
+import org.apache.tika.exception.WriteLimitReachedException;
+import org.apache.tika.metadata.Metadata;
+import org.apache.tika.metadata.TikaCoreProperties;
+import org.apache.tika.parser.AutoDetectParser;
+import org.apache.tika.parser.ParseContext;
+import org.apache.tika.sax.BodyContentHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.xml.sax.SAXException;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -31,6 +47,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -53,7 +70,36 @@ public class AssistantService {
     /** Sentinel pushed on the token queue when the model is done. */
     private static final Object END = new Object();
 
-    private static final int MAX_PDF_TEXT_CHARS = 100_000;
+    private static final int MAX_ATTACHMENT_TEXT_CHARS = 100_000;
+
+    private static final String MIME_PDF = "application/pdf";
+
+    private static final String MIME_WORD = "application/msword";
+
+    private static final String MIME_WORD_OXML =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    private static final String MIME_EXCEL_OXML =
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    private static final String MIME_POWERPOINT_OXML =
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+    private static final Set<String> IMAGE_MIME_TYPES =
+            Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
+
+    private static final Set<String> ZIP_MIME_TYPES = Set.of(MIME_WORD_OXML, MIME_EXCEL_OXML, MIME_POWERPOINT_OXML);
+
+    /** Human-readable labels for attachments whose text is extracted server side. */
+    private static final Map<String, String> DOCUMENT_MIME_LABELS = Map.of(
+            MIME_PDF, "PDF",
+            MIME_WORD, "Word",
+            MIME_WORD_OXML, "Word",
+            MIME_EXCEL_OXML, "Excel",
+            MIME_POWERPOINT_OXML, "PowerPoint");
+
+    private static final byte[] OLE2_SIGNATURE =
+            {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1};
 
     private static final String VERSION = "1.0";
 
@@ -340,28 +386,38 @@ public class AssistantService {
     }
 
     private ChatRequest chatRequest(String userPrompt, String systemPrompt, AssistantDtos.PlanRequest request) {
+        List<ChatMessage> messages = List.of(
+                SystemMessage.from(systemPrompt + "\nToday is " + LocalDate.now() + "."),
+                userMessageWithAttachments(userPrompt, request.attachments()));
+        return ChatRequest.builder().messages(messages).build();
+    }
+
+    static UserMessage userMessageWithAttachments(String userPrompt, List<AssistantDtos.Attachment> attachments) {
+        validateAttachments(attachments);
         List<Content> contents = new ArrayList<>();
         contents.add(TextContent.from(userPrompt));
-        if (request.attachments() != null) {
-            for (AssistantDtos.Attachment attachment : request.attachments()) {
+        if (attachments != null) {
+            for (AssistantDtos.Attachment attachment : attachments) {
                 byte[] bytes = decodeAttachment(attachment);
                 String mimeType = attachment.mimeType().trim().toLowerCase(Locale.ROOT);
-                if ("application/pdf".equals(mimeType)) {
-                    contents.add(TextContent.from("Extracted text from PDF attachment \""
-                            + AssistantDtos.safeAttachmentName(attachment.name())
-                            + "\":\n" + extractPdfText(bytes, attachment)));
-                } else {
+                String label = DOCUMENT_MIME_LABELS.get(mimeType);
+                if (label == null) {
                     contents.add(TextContent.from("Image attachment \""
                             + AssistantDtos.safeAttachmentName(attachment.name()) + "\" follows."));
                     contents.add(ImageContent.from("data:" + mimeType
                             + ";base64," + attachment.dataBase64()));
+                } else if (MIME_PDF.equals(mimeType)) {
+                    contents.add(TextContent.from("Extracted text from PDF attachment \""
+                            + AssistantDtos.safeAttachmentName(attachment.name())
+                            + "\":\n" + extractPdfText(bytes, attachment)));
+                } else {
+                    contents.add(TextContent.from("Extracted text from " + label + " attachment \""
+                            + AssistantDtos.safeAttachmentName(attachment.name())
+                            + "\":\n" + extractDocumentText(bytes, attachment)));
                 }
             }
         }
-        List<ChatMessage> messages = List.of(
-                SystemMessage.from(systemPrompt + "\nToday is " + LocalDate.now() + "."),
-                UserMessage.from(contents));
-        return ChatRequest.builder().messages(messages).build();
+        return UserMessage.from(contents);
     }
 
     private static void validateAttachments(List<AssistantDtos.Attachment> attachments) {
@@ -388,12 +444,9 @@ public class AssistantService {
             throw new IllegalArgumentException("Every attachment must have a file name.");
         }
         String mimeType = attachment.mimeType() == null ? "" : attachment.mimeType().trim().toLowerCase(Locale.ROOT);
-        if (!"application/pdf".equals(mimeType)
-                && !"image/png".equals(mimeType)
-                && !"image/jpeg".equals(mimeType)
-                && !"image/gif".equals(mimeType)
-                && !"image/webp".equals(mimeType)) {
-            throw new IllegalArgumentException("Only PDF, PNG, JPEG, GIF, and WebP files can be attached.");
+        if (!DOCUMENT_MIME_LABELS.containsKey(mimeType) && !IMAGE_MIME_TYPES.contains(mimeType)) {
+            throw new IllegalArgumentException(
+                    "Only PDF, Word, Excel, PowerPoint, PNG, JPEG, GIF, and WebP files can be attached.");
         }
         String encoded = attachment.dataBase64();
         int maxEncodedBytes = ((AssistantDtos.MAX_ATTACHMENT_BYTES + 2) / 3) * 4;
@@ -413,11 +466,21 @@ public class AssistantService {
             throw new IllegalArgumentException("Attachment \"" + AssistantDtos.safeAttachmentName(attachment.name())
                     + "\" is empty or exceeds the 4 MB per-file limit.");
         }
-        if ("application/pdf".equals(mimeType) && !hasPdfSignature(bytes)) {
-            throw new IllegalArgumentException("Attachment \"" + AssistantDtos.safeAttachmentName(attachment.name())
-                    + "\" is not a valid PDF file.");
+        if (MIME_PDF.equals(mimeType) && !hasPdfSignature(bytes)) {
+            throw invalidAttachment(attachment, "PDF");
+        }
+        if (MIME_WORD.equals(mimeType) && !hasOle2Signature(bytes)) {
+            throw invalidAttachment(attachment, "Word");
+        }
+        if (ZIP_MIME_TYPES.contains(mimeType) && !hasZipSignature(bytes)) {
+            throw invalidAttachment(attachment, DOCUMENT_MIME_LABELS.get(mimeType));
         }
         return bytes;
+    }
+
+    private static IllegalArgumentException invalidAttachment(AssistantDtos.Attachment attachment, String label) {
+        return new IllegalArgumentException("Attachment \"" + AssistantDtos.safeAttachmentName(attachment.name())
+                + "\" is not a valid " + label + " file.");
     }
 
     private static String extractPdfText(byte[] bytes, AssistantDtos.Attachment attachment) {
@@ -433,12 +496,31 @@ public class AssistantService {
             StringBuilder text = new StringBuilder();
             for (int page = 1; page <= reader.getNumberOfPages(); page++) {
                 String pageText = PdfTextExtractor.getTextFromPage(reader, page);
-                int remaining = MAX_PDF_TEXT_CHARS - text.length();
-                if (remaining <= 0) {
-                    break;
+                appendPdfText(text, pageText);
+                PdfArray annotations = reader.getPageN(page).getAsArray(PdfName.ANNOTS);
+                boolean introducedAnnotations = false;
+                if (annotations != null) {
+                    for (int i = 0; i < annotations.size() && text.length() < MAX_ATTACHMENT_TEXT_CHARS; i++) {
+                        PdfDictionary annotation = annotations.getAsDict(i);
+                        if (annotation == null || !PdfName.FREETEXT.equals(annotation.getAsName(PdfName.SUBTYPE))) {
+                            continue;
+                        }
+                        PdfNumber flags = annotation.getAsNumber(PdfName.F);
+                        int hiddenFlags = PdfAnnotation.FLAGS_INVISIBLE | PdfAnnotation.FLAGS_HIDDEN | PdfAnnotation.FLAGS_NOVIEW;
+                        PdfString contents = annotation.getAsString(PdfName.CONTENTS);
+                        if ((flags != null && (flags.intValue() & hiddenFlags) != 0) || contents == null
+                                || contents.toUnicodeString().isBlank()) {
+                            continue;
+                        }
+                        if (!introducedAnnotations) {
+                            appendPdfText(text, "\nText annotations on page " + page + ":\n");
+                            introducedAnnotations = true;
+                        }
+                        appendPdfText(text, contents.toUnicodeString());
+                        appendPdfText(text, "\n");
+                    }
                 }
-                text.append(pageText, 0, Math.min(pageText.length(), remaining));
-                if (text.length() >= MAX_PDF_TEXT_CHARS) {
+                if (text.length() >= MAX_ATTACHMENT_TEXT_CHARS) {
                     text.append("\n[PDF text truncated]");
                     break;
                 }
@@ -447,7 +529,7 @@ public class AssistantService {
             if (text.toString().isBlank()) {
                 throw new IllegalArgumentException("PDF attachment \""
                         + AssistantDtos.safeAttachmentName(attachment.name())
-                        + "\" contains no selectable text. Attach an image of the form instead.");
+                        + "\" contains no selectable text or visible text annotations. Attach an image of the form instead.");
             }
             extracted = text.toString();
         } catch (IOException e) {
@@ -460,6 +542,77 @@ public class AssistantService {
         }
         reader.close();
         return extracted;
+    }
+
+    private static void appendPdfText(StringBuilder text, String value) {
+        int remaining = MAX_ATTACHMENT_TEXT_CHARS - text.length();
+        if (remaining > 0) {
+            text.append(value, 0, Math.min(value.length(), remaining));
+        }
+    }
+
+    /** Extracts text from Word, Excel, and PowerPoint attachments, truncating very large documents. */
+    private static String extractDocumentText(byte[] bytes, AssistantDtos.Attachment attachment) {
+        String name = AssistantDtos.safeAttachmentName(attachment.name());
+        BodyContentHandler handler = new BodyContentHandler(MAX_ATTACHMENT_TEXT_CHARS);
+        boolean truncated = false;
+        try (InputStream stream = new ByteArrayInputStream(bytes)) {
+            Metadata metadata = new Metadata();
+            metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, name);
+            new AutoDetectParser().parse(stream, handler, metadata, new ParseContext());
+        } catch (WriteLimitReachedException e) {
+            truncated = true;
+        } catch (SAXException e) {
+            if (isWriteLimitReached(e)) {
+                truncated = true;
+            } else {
+                throw new IllegalArgumentException("Could not extract text from attachment \"" + name + "\".", e);
+            }
+        } catch (IOException | TikaException e) {
+            throw new IllegalArgumentException("Could not extract text from attachment \"" + name + "\".", e);
+        }
+
+        StringBuilder text = new StringBuilder(handler.toString().trim());
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException("Attachment \"" + name
+                    + "\" contains no extractable text. Attach a file with selectable text or an image instead.");
+        }
+        if (truncated && text.length() > MAX_ATTACHMENT_TEXT_CHARS) {
+            text.setLength(MAX_ATTACHMENT_TEXT_CHARS);
+        }
+        if (truncated) {
+            text.append("\n[Document text truncated]");
+        }
+        return text.toString();
+    }
+
+    private static boolean isWriteLimitReached(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof WriteLimitReachedException) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasZipSignature(byte[] bytes) {
+        return bytes.length >= 4 && bytes[0] == 'P' && bytes[1] == 'K'
+                && (bytes[2] == 3 || bytes[2] == 5) && (bytes[3] == 4 || bytes[3] == 6);
+    }
+
+    private static boolean hasOle2Signature(byte[] bytes) {
+        if (bytes.length < OLE2_SIGNATURE.length) {
+            return false;
+        }
+        for (int i = 0; i < OLE2_SIGNATURE.length; i++) {
+            if (bytes[i] != OLE2_SIGNATURE[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean hasPdfSignature(byte[] bytes) {

@@ -72,7 +72,8 @@ final class AssistantPrompts {
             kind: "remove_tier_action" -> payload { "formRef": ref, "tierRef": ref, "actionRef": ref }
             kind: "create_dataset"    -> payload { "title": str, "code": str?, "description": str?, "type": "all"|"user"|"action"?, "formRef": ref? }
             kind: "add_dataset_item"  -> payload { "datasetRef": ref, "label": str, "code": str?, "formId": number?,
-                                                   "root": str?, "prefix": str?, "type": str?, "pre": str?, "subs": any?, "x": object? }
+                                                   "root": "data"|"prev"|tierId?, "prefix": "$"|"$prev$"|"$$.<tierId>"|"$.<sectionCode>*"?,
+                                                   "type": "section"|"list"|"approval"?, "pre": str?, "subs": any?, "x": object? }
             kind: "update_dataset_item" -> payload { "datasetRef": ref, "itemRef": ref,
                                                      "patch": { "label"?, "pre"?, "subs"?, "x"? } }
             kind: "remove_dataset_item" -> payload { "datasetRef": ref, "itemRef": ref }
@@ -277,6 +278,14 @@ final class AssistantPrompts {
                 `$_` is the full entry, `$prev$` is entry.prev, `$$_` is entry.approval, and
                 `$go`/`$popup` are bound to that row's id. Valid field codes come from the
                 list screen's dataset.form.items and dataset.form.prev.items.
+            18. Dataset items are columns backed by one field of the dataset's form or by a list section.
+                Set "root" to "data" for the dataset form's own fields, "prev" for previous-form fields,
+                and the approval tier id for approval-section fields. Set "prefix" to "$" for data
+                columns, "$prev$" for prev columns, "$$.<tierId>" for approval columns, and
+                "$.<sectionCode>*" for a column that represents a list section. Set "type" to the owning
+                section type: "section", "list" or "approval". Never set "root" to the field code.
+                For an ordinary form field the correct defaults are "root": "data", "prefix": "$",
+                "type": "section". Array-form "subs" is only for child fields of a "list" item.
             """;
 
     private AssistantPrompts() {

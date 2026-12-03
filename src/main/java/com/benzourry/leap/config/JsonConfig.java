@@ -8,8 +8,10 @@ package com.benzourry.leap.config;
 import com.benzourry.leap.utility.jsonresponse.JsonResponseAwareJsonMessageConverter;
 import com.benzourry.leap.utility.jsonresponse.JsonResponseSupportFactoryBean;
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.hibernate7.Hibernate7Module;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.web.config.EnableSpringDataWebSupport;
@@ -51,6 +53,23 @@ public class JsonConfig {
     public JsonResponseSupportFactoryBean jsonResponseSupportFactoryBean(){
         JsonResponseSupportFactoryBean jsonBean = new JsonResponseSupportFactoryBean();
         return jsonBean;
+    }
+
+    /**
+     * Handles Hibernate lazy proxies (e.g. {@code Form$HibernateProxy}) so their
+     * {@code hibernateLazyInitializer} (ByteBuddyInterceptor) is never serialized.
+     * Without this, ObjectMapper#convertValue on any entity holding a lazy association
+     * fails with "No serializer found for class ...ByteBuddyInterceptor".
+     */
+    @Bean
+    public Module hibernateProxyModule() {
+        return new Hibernate7Module()
+                // Keep existing payloads: @Transient fields (e.g. App#providerNames, ...#cachedF)
+                // are still serialized via their JSON getters.
+                .configure(Hibernate7Module.Feature.USE_TRANSIENT_ANNOTATION, false)
+                // Preserve the previous on-demand lazy loading during serialization.
+                .configure(Hibernate7Module.Feature.FORCE_LAZY_LOADING, true)
+                .configure(Hibernate7Module.Feature.WRITE_MISSING_ENTITIES_AS_NULL, true);
     }
 
 

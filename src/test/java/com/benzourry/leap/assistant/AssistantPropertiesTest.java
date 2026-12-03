@@ -80,17 +80,24 @@ class AssistantPropertiesTest {
     }
 
     @Test
-    void rejectsUnsupportedAndOversizedAttachments() {
+    void rejectsUnsupportedAndMalformedAndOversizedAttachments() {
         AssistantService service = new AssistantService(
                 new AssistantProperties(), new AssistantModelFactory(),
                 new com.fasterxml.jackson.databind.ObjectMapper(), mock(KeyValueRepository.class));
 
         AssistantDtos.Attachment unsupported = new AssistantDtos.Attachment(
+                "notes.txt", "text/plain",
+                Base64.getEncoder().encodeToString("notes".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertThrows(IllegalArgumentException.class, () -> service.checkRequest(
+                new AssistantDtos.PlanRequest("create a form", null, null, null,
+                        null, null, null, List.of(unsupported))));
+
+        AssistantDtos.Attachment malformed = new AssistantDtos.Attachment(
                 "form.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 Base64.getEncoder().encodeToString(new byte[]{1}));
         assertThrows(IllegalArgumentException.class, () -> service.checkRequest(
                 new AssistantDtos.PlanRequest("create a form", null, null, null,
-                        null, null, null, List.of(unsupported))));
+                        null, null, null, List.of(malformed))));
 
         AssistantDtos.Attachment oversized = new AssistantDtos.Attachment(
                 "large.pdf", "application/pdf",

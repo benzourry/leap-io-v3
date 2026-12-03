@@ -29,6 +29,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -119,7 +121,12 @@ public class LookupService {
         if (l.getX() != null && l.getX().at("/autoResync").asBoolean(false)) {
             String refCol = l.getX().at("/refCol").asText("code");
             JsonNode jnode = MAPPER.valueToTree(le);
-            self.resyncEntryData_Lookup(l.getId(), refCol, jnode);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    self.resyncEntryData_Lookup(l.getId(), refCol, jnode);
+                }
+            });
         }
 
         return le;

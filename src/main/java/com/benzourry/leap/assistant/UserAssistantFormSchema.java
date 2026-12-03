@@ -1,0 +1,174 @@
+package com.benzourry.leap.assistant;
+
+import com.benzourry.leap.model.Entry;
+import com.benzourry.leap.model.Form;
+import com.benzourry.leap.model.Item;
+import com.benzourry.leap.model.Section;
+import com.benzourry.leap.model.SectionItem;
+import com.benzourry.leap.model.Tab;
+import com.benzourry.leap.repository.EntryRepository;
+import com.benzourry.leap.repository.FormRepository;
+import com.benzourry.leap.service.CognaService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.Set;
+
+@Service
+public class UserAssistantFormSchema {
+    private static final Set<String> TYPES = Set.of("text", "number", "scale", "scaleTo5", "scaleTo10",
+            "date", "checkbox", "color", "simpleOption");
+    private static final Set<String> BLOCKED_FACETS = Set.of("none", "hidden", "view", "disabled");
+    private final FormRepository forms;
+    private final EntryRepository entries;
+    private final CognaService cogna;
+    private final ObjectMapper mapper;
+
+    public UserAssistantFormSchema(FormRepository forms, EntryRepository entries, CognaService cogna, ObjectMapper mapper) {
+        this.forms = forms;
+        this.entries = entries;
+        this.cogna = cogna;
+        this.mapper = mapper;
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isEntryOwner(long formId, Long entryId, String email) {
+        if (entryId == null || entryId <= 0 || email == null || email.isBlank()) return false;
+        return entries.findById(entryId)
+                .filter(entry -> Objects.equals(entry.getFormId(), formId) && Objects.equals(entry.getEmail(), email))
+                .isPresent();
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isEntryApprover(long formId, Long entryId, String email) {
+        if (entryId == null || entryId <= 0 || email == null || email.isBlank()) return false;
+        return entries.findById(entryId)
+                .filter(entry -> Objects.equals(entry.getFormId(), formId) && entry.getApprover() != null
+                        && entry.getApprover().values().stream().filter(Objects::nonNull)
+                        .flatMap(value -> Arrays.stream(value.split(",")))
+                        .anyMatch(value -> value.trim().equals(email)))
+                .isPresent();
+    }
+
+    @Transactional(readOnly = true)
+    public ObjectNode schema(long formId, String action, Long entryId, String email) {
+        Form form = forms.findById(formId).orElseThrow(() -> denied("Form cannot be verified."));
+        if (!"add".equals(action) && !"edit".equals(action)) {
+            throw denied("Only add and edit forms can be filled.");
+        }
+        if ("add".equals(action) && (entryId != null || form.isInactive() || form.isSingle())) {
+            throw denied("This form cannot be filled as a new entry.");
+        }
+        if ("edit".equals(action)) {
+            if (entryId == null || !form.isCanEdit()) throw denied("This entry cannot be edited.");
+            Entry entry = entries.findById(entryId).orElseThrow(() -> denied("Entry cannot be verified."));
+            if (!Objects.equals(entry.getFormId(), formId) || !Objects.equals(entry.getEmail(), email)
+                    || (!Entry.STATUS_DRAFTED.equals(entry.getCurrentStatus()) && !entry.isCurrentEdit())) {
+                throw denied("Entry editing access cannot be verified.");
+            }
+        }
+        if (hasText(form.getF()) || form.getItems().values().stream().anyMatch(item -> hasText(item.getF()))) {
+            throw denied("Forms with initialization or computed-field scripts cannot be filled automatically.");
+        }
+        try {
+            JsonNode formatter = mapper.readTree(cogna.getFormatter(formId, true).get("schema"));
+            if (!(formatter instanceof ObjectNode source) || !source.path("properties").isObject()) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Form formatter is invalid.");
+            }
+            ObjectNode filtered = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
+            ObjectNode properties = filtered.putObject("properties");
+            for (Section section : form.getSections()) {
+                if (section.getItems() == null || !sectionAllowed(section, form, action, email)) continue;
+                ObjectNode target = properties;
+                JsonNode sourceProperties = source.path("properties");
+                if ("list".equals(section.getType())) {
+                    if (!safeCode(section.getCode())) continue;
+                    JsonNode list = sourceProperties.get(section.getCode());
+                    if (list == null || !list.path("items").path("properties").isObject()) continue;
+                    ObjectNode listSchema = mapper.createObjectNode().put("type", "array")
+                            .put("maxItems", section.getMaxChild() != null && section.getMaxChild() > 0
+                                    ? Math.min(section.getMaxChild(), 100) : 100);
+                    ObjectNode row = listSchema.putObject("items");
+                    row.put("type", "object").put("additionalProperties", false);
+                    target = row.putObject("properties");
+                    sourceProperties = list.path("items").path("properties");
+                    for (SectionItem sectionItem : section.getItems()) {
+                        addField(form, sectionItem, section, action, sourceProperties, target);
+                    }
+                    if (!target.isEmpty()) properties.set(section.getCode(), listSchema);
+                } else if ("section".equals(section.getType())) {
+                    for (SectionItem sectionItem : section.getItems()) {
+                        addField(form, sectionItem, section, action, sourceProperties, target);
+                    }
+                }
+            }
+            if (properties.isEmpty()) {
+                throw denied("No fields can be verified for automatic filling. Hidden, read-only, conditional, unsupported fields and sections with custom styles are excluded.");
+            }
+            return filtered;
+        } catch (JsonProcessingException error) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Form formatter is invalid.", error);
+        }
+    }
+
+    private void addField(Form form, SectionItem sectionItem, Section section, String action,
+            JsonNode source, ObjectNode target) {
+        String code = sectionItem.getCode();
+        Item item = form.getItems().get(code);
+        if (item == null || !safeCode(code) || item.getType() == null || !TYPES.contains(item.getType()) || item.isHidden() || item.isReadOnly()
+                || hasText(item.getPre()) || hasText(item.getPost()) || hasText(item.getF())
+                || (item.getSize() != null && item.getSize().contains("d-none"))
+                || blocked(item.getX(), action) || blocked(section.getX(), action)) return;
+        JsonNode definition = source.get(code);
+        if (definition != null && definition.isObject()) target.set(code, definition.deepCopy());
+    }
+
+    private boolean sectionAllowed(Section section, Form form, String action, String email) {
+        if (section.isHidden() || hasText(section.getPre()) || hasText(section.getStyle())
+                || (section.getSize() != null && section.getSize().contains("d-none"))
+                || blocked(section.getX(), action)) return false;
+        if (hasText(section.getEnabledFor())) {
+            boolean allowed = false;
+            for (String value : section.getEnabledFor().split("[,;\\s]+")) {
+                if (value.equals(email)) allowed = true;
+            }
+            if (!allowed) return false;
+        }
+        if ("simple".equals(form.getNav())) return true;
+        Long parent = section.getParent();
+        if (Objects.equals(parent, -1L) || Objects.equals(parent, -999L)) return true;
+        if (parent == null) return false;
+        Tab tab = form.getTabs().stream().filter(candidate -> Objects.equals(candidate.getId(), parent))
+                .findFirst().orElse(null);
+        return tab != null && !hasText(tab.getPre()) && !blocked(tab.getX(), action)
+                && (tab.getX() == null || !hasText(tab.getX().path("enableCond").asText(null)));
+    }
+
+    private boolean blocked(JsonNode x, String action) {
+        if (x == null) return false;
+        JsonNode facet = x.path("facet").path(action);
+        return !facet.isMissingNode() && !facet.isNull()
+                && (!facet.isTextual() || BLOCKED_FACETS.contains(facet.asText()));
+    }
+
+    private boolean safeCode(String code) {
+        return code != null && code.matches("[A-Za-z_][A-Za-z0-9_]*")
+                && !Set.of("__proto__", "prototype", "constructor").contains(code);
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private ResponseStatusException denied(String message) {
+        return new ResponseStatusException(HttpStatus.FORBIDDEN, message);
+    }
+}
