@@ -713,6 +713,46 @@ class UserAssistantRuntimeControllerTest {
     }
 
     @Test
+    void allowsSaveAndSubmitIntentsOnlyWhenTheirCapabilitiesAreEnabled() {
+        var settings = new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model",
+                Map.of("formFill", true, "formSave", true, "formSubmit", true),
+                Map.of("form", List.of(10L)));
+        config.setConfig(mapper.valueToTree(settings));
+        Form form = new Form();
+        form.setAppId(1L);
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+        when(model.chat(any(ChatRequest.class))).thenReturn(
+                ChatResponse.builder().aiMessage(AiMessage.from("{\"intent\":\"save\"}")).build(),
+                ChatResponse.builder().aiMessage(AiMessage.from("{\"intent\":\"submit\"}")).build());
+        assertEquals("save", controller.formIntent(1L, 10L, principal,
+                new UserAssistantRuntimeController.FormIntentRequest("Save the form", "add", null)).intent());
+        assertEquals("submit", controller.formIntent(1L, 10L, principal,
+                new UserAssistantRuntimeController.FormIntentRequest("Submit it", "add", null)).intent());
+        List<ChatRequest> requests = captureFormsRequests(2);
+        assertTrue(requests.get(0).messages().toString().contains("Allowed intents: fill, save, submit, chat"));
+
+        config.setConfig(mapper.valueToTree(new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model", Map.of("formFill", true), Map.of("form", List.of(10L)))));
+        when(model.chat(any(ChatRequest.class))).thenReturn(
+                ChatResponse.builder().aiMessage(AiMessage.from("{\"intent\":\"save\"}")).build());
+        assertThrows(ResponseStatusException.class, () -> controller.formIntent(1L, 10L, principal,
+                new UserAssistantRuntimeController.FormIntentRequest("Save the form", "add", null)));
+        var last = captureFormsRequests(1).get(0);
+        assertTrue(last.messages().toString().contains("Allowed intents: fill, chat"));
+        assertFalse(last.messages().toString().contains("submit"));
+    }
+
+    private List<ChatRequest> captureFormsRequests(int expected) {
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(model, atLeast(expected)).chat(captor.capture());
+        var requests = captor.getAllValues();
+        return requests.subList(requests.size() - expected, requests.size());
+    }
+
+    @Test
     void classifiesFillRequestsOnlyAfterAuthorization() {
         var settings = new UserAssistantConfigController.Settings(true, "Helper", "", "",
                 "https://example.test/v1", "model", Map.of("formFill", true), Map.of("form", List.of(10L)));
