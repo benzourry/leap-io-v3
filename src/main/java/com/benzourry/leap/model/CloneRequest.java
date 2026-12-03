@@ -1,5 +1,6 @@
 package com.benzourry.leap.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.persistence.*;
@@ -12,6 +13,7 @@ import java.util.Date;
 
 @Setter
 @Getter
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 @Entity
 @Table(name="CLONE_REQUEST")
 @JsonInclude(JsonInclude.Include.NON_NULL)

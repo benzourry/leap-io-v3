@@ -1,5 +1,6 @@
 package com.benzourry.leap.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonBackReference;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.persistence.*;
@@ -12,6 +13,7 @@ import java.io.Serializable;
 
 @Setter
 @Getter
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 @Entity
 @Table(name="DATASET_FILTER")
 @JsonInclude(JsonInclude.Include.NON_NULL)

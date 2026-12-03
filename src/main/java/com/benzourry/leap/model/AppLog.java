@@ -1,5 +1,6 @@
 package com.benzourry.leap.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -10,6 +11,7 @@ import java.util.Date;
 
 @Setter
 @Getter
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 @Entity
 @Table(name="APP_LOG", indexes = {
         @Index(name = "idx_app_log_app_id", columnList = "APP_ID"),

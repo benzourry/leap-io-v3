@@ -1,5 +1,6 @@
 package com.benzourry.leap.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -9,6 +10,7 @@ import lombok.Setter;
  */
 @Setter
 @Getter
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 @Entity
 //@SQLDelete(sql = "UPDATE key_value SET ACTIVE_FLAG = false WHERE id = ?", check = ResultCheckStyle.COUNT) //hibernate specific
 //@Where(clause = "active_flag <> false") //hibernate specific

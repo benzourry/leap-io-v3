@@ -1,9 +1,13 @@
 package com.benzourry.leap.service;
 
 import com.benzourry.leap.exception.ResourceNotFoundException;
+import com.benzourry.leap.mixin.AppMixin;
 import com.benzourry.leap.model.*;
 import com.benzourry.leap.repository.*;
-import com.fasterxml.jackson.databind.JsonMappingException;
+import com.benzourry.leap.utility.jsonresponse.JsonMixin;
+import com.benzourry.leap.utility.jsonresponse.JsonResponse;
+import com.benzourry.leap.utility.jsonresponse.JsonResponseAwareJsonMessageConverter;
+import com.benzourry.leap.utility.jsonresponse.ResponseWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.hibernate.bytecode.internal.bytebuddy.ByteBuddyState;
@@ -16,6 +20,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
+import org.springframework.mock.http.MockHttpOutputMessage;
 
 import java.util.Optional;
 import java.util.Set;
@@ -103,13 +109,56 @@ class EntityResponseSerializationTest {
         proxy.getHibernateLazyInitializer().setImplementation(app);
         Dataset proxiedDataset = new Dataset();
         proxiedDataset.setApp((App) proxy);
-        assertThrows(JsonMappingException.class, () -> mapper.writeValueAsString(proxiedDataset));
+        assertAppResponse(proxiedDataset);
         lenient().when(apps.getReferenceById(10L)).thenReturn((App) proxy);
         when(apps.findById(10L)).thenReturn(Optional.of(app));
         when(datasets.save(any(Dataset.class))).thenAnswer(call -> call.getArgument(0));
 
         assertAppResponse(datasetService.saveDataset(10L, new Dataset()));
     }
+
+    @Test
+    void serializesStandaloneEntityProxyWithoutHibernateInternals() throws Exception {
+        DatasetFilter filter = new DatasetFilter();
+        filter.setId(11L);
+        filter.setLabel("Filter");
+        ByteBuddyProxyFactory factory = new ByteBuddyProxyFactory(new ByteBuddyProxyHelper(new ByteBuddyState()));
+        factory.postInstantiate("DatasetFilter", DatasetFilter.class, Set.of(HibernateProxy.class),
+                DatasetFilter.class.getMethod("getId"), DatasetFilter.class.getMethod("setId", Long.class), null);
+        HibernateProxy proxy = factory.getProxy(11L, null);
+        proxy.getHibernateLazyInitializer().setImplementation(filter);
+
+        JsonNode result = mapper.valueToTree(proxy);
+        assertEquals("Filter", result.path("label").asText());
+        assertFalse(result.has("hibernateLazyInitializer"));
+    }
+
+    @Test
+    void serializesInheritedEntityProxyWithExistingMixin() throws Exception {
+        app.setAppDomain("private.example");
+        ByteBuddyProxyFactory factory = new ByteBuddyProxyFactory(new ByteBuddyProxyHelper(new ByteBuddyState()));
+        factory.postInstantiate("App", App.class, Set.of(HibernateProxy.class),
+                App.class.getMethod("getId"), App.class.getMethod("setId", Long.class), null);
+        HibernateProxy proxy = factory.getProxy(10L, null);
+        proxy.getHibernateLazyInitializer().setImplementation(app);
+
+        JsonResponseAwareJsonMessageConverter converter = new JsonResponseAwareJsonMessageConverter();
+        converter.setObjectMapper(mapper);
+        MockHttpOutputMessage output = new MockHttpOutputMessage();
+        ResponseWrapper response = new ResponseWrapper() {
+            public boolean hasJsonMixins() { return true; }
+            public JsonResponse getJsonResponse() { return AppResponse.class.getAnnotation(JsonResponse.class); }
+            public Object getOriginalResponse() { return proxy; }
+        };
+        converter.write(response, MediaType.APPLICATION_JSON, output);
+        JsonNode result = mapper.readTree(output.getBodyAsString());
+        assertEquals("Example", result.path("title").asText());
+        assertFalse(result.has("appDomain"));
+        assertFalse(result.has("hibernateLazyInitializer"));
+    }
+
+    @JsonResponse(mixins = @JsonMixin(target = App.class, mixin = AppMixin.AppBasic.class))
+    private static class AppResponse {}
 
     @Test
     void formUpdatesReturnLoadedEntities() throws Exception {
@@ -172,5 +221,6 @@ class EntityResponseSerializationTest {
         JsonNode response = mapper.readTree(mapper.writeValueAsString(entity));
         assertEquals(10L, response.path("app").path("id").asLong());
         assertEquals("Example", response.path("app").path("title").asText());
+        assertFalse(response.path("app").has("hibernateLazyInitializer"));
     }
 }

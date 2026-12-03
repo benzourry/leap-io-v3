@@ -4,6 +4,7 @@ import com.benzourry.leap.utility.Helper;
 import com.benzourry.leap.utility.LongListToStringConverter;
 import com.benzourry.leap.utility.audit.AuditableMetaEntity;
 import com.benzourry.leap.utility.audit.Trailable;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,6 +29,7 @@ import java.util.*;
 @Entity
 @Table(name="FORM")
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class Form extends AuditableMetaEntity implements Trailable {
 
     @Id

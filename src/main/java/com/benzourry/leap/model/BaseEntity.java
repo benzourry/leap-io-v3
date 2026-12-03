@@ -5,6 +5,7 @@ package com.benzourry.leap.model;
 //import org.hibernate.annotations.TypeDef;
 //import org.hibernate.annotations.TypeDefs;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.MappedSuperclass;
 
 //@TypeDefs({
@@ -12,4 +13,5 @@ import jakarta.persistence.MappedSuperclass;
 //        @TypeDef(name = "jsonb", typeClass = JsonBinaryType.class)
 //})
 @MappedSuperclass
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class BaseEntity { }

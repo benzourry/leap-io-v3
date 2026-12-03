@@ -2,7 +2,10 @@ package com.benzourry.leap.utility.jsonresponse;
 
 import com.fasterxml.jackson.core.JsonEncoding;
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.hibernate.proxy.HibernateProxy;
+import org.hibernate.proxy.LazyInitializer;
 import org.springframework.http.HttpOutputMessage;
 import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -70,6 +73,7 @@ public final class JsonResponseAwareJsonMessageConverter extends MappingJackson2
             for (JsonMixin jsonMixin : jsonMixins) {
                 newMapper.addMixIn(jsonMixin.target(), jsonMixin.mixin());
             }
+            newMapper.addMixIn(HibernateProxy.class, HibernateProxyMixin.class);
             return newMapper;
         });
 
@@ -97,5 +101,10 @@ public final class JsonResponseAwareJsonMessageConverter extends MappingJackson2
                     .append(';');
         }
         return keyBuilder.toString();
+    }
+
+    private interface HibernateProxyMixin {
+        @JsonIgnore
+        LazyInitializer getHibernateLazyInitializer();
     }
 }
