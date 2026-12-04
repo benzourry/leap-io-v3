@@ -138,6 +138,13 @@ class UserAssistantRuntimeControllerTest {
     }
 
     @Test
+    void verifiesNormalRuntimeUserByAppOwnedUserRecordWhenPrincipalAppIdIsDifferent() {
+        var principalWithoutMatchingAppId = new UserPrincipal(
+                2L, "user@example.test", "", 999L, null, List.of());
+        assertTrue(controller.availability(1L, principalWithoutMatchingAppId).enabled());
+    }
+
+    @Test
     void deniesAppUnderMaintenance() {
         app.setLive(false);
         assertThrows(ResponseStatusException.class, () -> controller.availability(1L, principal));
@@ -151,6 +158,13 @@ class UserAssistantRuntimeControllerTest {
         var authentication = new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
         authentication.setDetails(Map.of("isImpersonation", true, "impersonatorEmail", "owner@example.test"));
         SecurityContextHolder.getContext().setAuthentication(authentication);
+        assertTrue(controller.availability(1L, principal).enabled());
+    }
+
+    @Test
+    void allowsNormalCreatorAccessToDevApp() {
+        app.setLive(false);
+        app.setEmail("user@example.test");
         assertTrue(controller.availability(1L, principal).enabled());
     }
 

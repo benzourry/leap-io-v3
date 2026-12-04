@@ -975,12 +975,14 @@ public class UserAssistantRuntimeController {
         return settings.capabilities() != null && Boolean.TRUE.equals(settings.capabilities().get(capability));
     }
     private App checkUser(long appId, UserPrincipal principal) {
-        if (principal == null || principal.getId() == null
-                || !Objects.equals(principal.getAppId(), appId)) {
+        if (principal == null || principal.getId() == null) {
             throw denied("The current user cannot be verified for this app.");
         }
         App app = apps.findById(appId).orElseThrow(() -> denied("The current app cannot be verified."));
         if (principal.getId() == -1L) {
+            if (!Objects.equals(principal.getAppId(), appId)) {
+                throw denied("The current user cannot access this app.");
+            }
             if (!isCreatorPreview(app)) {
                 throw denied("The current user cannot access this app.");
             }
@@ -994,10 +996,22 @@ public class UserAssistantRuntimeController {
                 || "rejected".equals(user.getStatus())
                 || (Boolean.TRUE.equals(app.getReg()) && !"approved".equals(user.getStatus()))
                 || (app.getOnce() != null && app.getOnce() > 0 && !Boolean.TRUE.equals(user.getOnce()))
-                || (!app.isLive() && !isCreatorPreview(app))) {
+                || (!app.isLive() && !isCreatorPreview(app) && !isAppCreator(app, principal.getEmail()))) {
             throw denied("The current user cannot access this app.");
         }
         return app;
+    }
+
+    private boolean isAppCreator(App app, String email) {
+        if (email == null || app.getEmail() == null) {
+            return false;
+        }
+        for (String creator : app.getEmail().split(",")) {
+            if (creator.trim().equalsIgnoreCase(email)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isCreatorPreview(App app) {
