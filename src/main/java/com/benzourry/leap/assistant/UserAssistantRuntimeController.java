@@ -655,6 +655,10 @@ public class UserAssistantRuntimeController {
         }
         if (result.hasNonNull("data")) patch.set("data", result.get("data"));
         if (codeHidden(lookup)) patch.remove("code");
+        if (patch.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "The assistant did not identify any lookup entry values to change.");
+        }
         validateLookupPatch(lookup, patch, HttpStatus.BAD_GATEWAY);
         return new LookupChange(entryId,
                 patch.hasNonNull("name") ? patch.get("name").asText() : null,

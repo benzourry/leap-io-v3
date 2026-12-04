@@ -584,9 +584,15 @@ class UserAssistantRuntimeControllerTest {
     }
 
     private Lookup lookup(boolean canSave, boolean canImport) {
+        return lookup(canSave, canImport, false, false);
+    }
+
+    private Lookup lookup(boolean canSave, boolean canImport, boolean canEdit, boolean canRemove) {
         var settings = new UserAssistantConfigController.Settings(true, "Helper", "", "",
                 "https://example.test/v1", "model",
-                Map.of("lookupSave", canSave, "lookupImport", canImport), Map.of("lookup", List.of(10L)));
+                Map.of("lookupSave", canSave, "lookupImport", canImport,
+                        "lookupEdit", canEdit, "lookupRemove", canRemove),
+                Map.of("lookup", List.of(10L)));
         config.setConfig(mapper.valueToTree(settings));
         Lookup lookup = new Lookup();
         lookup.setAppId(1L);
@@ -649,6 +655,58 @@ class UserAssistantRuntimeControllerTest {
                 new UserAssistantRuntimeController.LookupEntries(false,
                         List.of(mapper.valueToTree(Map.of("code", "a", "name", "Alice"))))));
         verifyNoInteractions(lookupService);
+    }
+
+    @Test
+    void lookupEditAppliesValidatedMergeAndRejectsForeignEntries() {
+        lookup(true, true, true, true);
+        LookupEntry entry = lookupEntry(100L, "Alice", "a");
+        when(lookupService.findLookupEntry(10L, 100L)).thenReturn(entry);
+
+        controller.applyLookupEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.LookupApply(100L, "Alicia", null, null,
+                        mapper.valueToTree(Map.of("age", 31))));
+
+        var patch = ArgumentCaptor.forClass(JsonNode.class);
+        verify(lookupService).updateLookupEntry(eq(100L), patch.capture());
+        assertEquals("Alicia", patch.getValue().get("name").asText());
+        assertEquals(31, patch.getValue().get("data").get("age").asInt());
+
+        when(lookupService.findLookupEntry(10L, 200L)).thenReturn(null);
+        assertThrows(ResponseStatusException.class, () -> controller.applyLookupEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.LookupApply(200L, "Bob", null, null, null)));
+        assertThrows(ResponseStatusException.class, () -> controller.applyLookupEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.LookupApply(100L, "Bob", null, null,
+                        mapper.valueToTree(Map.of("age", "old")))));
+        verify(lookupService, times(1)).updateLookupEntry(any(), any());
+    }
+
+    @Test
+    void lookupRemoveRequiresCapabilityAndBelongsToTheLookup() {
+        lookup(true, true, false, true);
+        when(lookupService.findLookupEntry(10L, 100L)).thenReturn(lookupEntry(100L, "Alice", "a"));
+
+        controller.applyLookupRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.LookupRemove(100L));
+        verify(lookupService).removeLookupEntry(100L);
+
+        when(lookupService.findLookupEntry(10L, 200L)).thenReturn(null);
+        assertThrows(ResponseStatusException.class, () -> controller.applyLookupRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.LookupRemove(200L)));
+        verify(lookupService, never()).removeLookupEntry(200L);
+
+        lookup(true, true, true, false);
+        assertThrows(ResponseStatusException.class, () -> controller.applyLookupRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.LookupRemove(100L)));
+        verify(lookupService, times(1)).removeLookupEntry(any());
+    }
+
+    private LookupEntry lookupEntry(long id, String name, String code) {
+        LookupEntry entry = new LookupEntry();
+        entry.setId(id);
+        entry.setName(name);
+        entry.setCode(code);
+        return entry;
     }
 
     @Test

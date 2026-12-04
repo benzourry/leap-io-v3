@@ -37,7 +37,8 @@ class UserAssistantConfigControllerTest {
                         Map.entry("datasetList", false), Map.entry("datasetAdd", false),
                         Map.entry("datasetImport", false), Map.entry("dashboardSummarize", false),
                         Map.entry("screenRead", false), Map.entry("lookupSave", false),
-                        Map.entry("lookupImport", false)),
+                        Map.entry("lookupImport", false), Map.entry("lookupEdit", false),
+                        Map.entry("lookupRemove", false)),
                 Map.of("form", List.of(10L), "dataset", List.of(), "dashboard", List.of(),
                         "screen", List.of(), "lookup", List.of()));
     }
