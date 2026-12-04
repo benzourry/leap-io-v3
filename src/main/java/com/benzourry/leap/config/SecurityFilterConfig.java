@@ -4,7 +4,7 @@ import com.benzourry.leap.model.DynamicOauth2Provider;
 import com.benzourry.leap.repository.DynamicOauth2ProviderRepository;
 import com.benzourry.leap.security.*;
 import com.benzourry.leap.security.oauth2.CustomOAuth2UserService;
-import com.benzourry.leap.security.oauth2.HttpCookieOAuth2AuthorizationRequestRepository;
+import com.benzourry.leap.security.oauth2.HttpSessionOAuth2AuthorizationRequestRepository;
 import com.benzourry.leap.security.oauth2.OAuth2AuthenticationFailureHandler;
 import com.benzourry.leap.security.oauth2.OAuth2AuthenticationSuccessHandler;
 import jakarta.servlet.DispatcherType;
@@ -67,6 +67,7 @@ public class SecurityFilterConfig {
     private final OAuth2AuthenticationSuccessHandler oAuth2AuthenticationSuccessHandler;
     private final OAuth2AuthenticationFailureHandler oAuth2AuthenticationFailureHandler;
     private final ApiKeyAuthFilter authFilter;
+    private final TokenProvider tokenProvider;
 
     private final ImpersonationFilter impersonationFilter;
 
@@ -81,6 +82,7 @@ public class SecurityFilterConfig {
                                 OAuth2AuthenticationSuccessHandler oAuth2AuthenticationSuccessHandler,
                                 OAuth2AuthenticationFailureHandler oAuth2AuthenticationFailureHandler,
                                 ApiKeyAuthFilter authFilter,
+                                TokenProvider tokenProvider,
                                 ImpersonationFilter impersonationFilter,
                                 DynamicOauth2ProviderRepository dynamicOauth2ProviderRepository,
                                 OriginValidationFilter originValidationFilter) {
@@ -90,6 +92,7 @@ public class SecurityFilterConfig {
         this.oAuth2AuthenticationSuccessHandler = oAuth2AuthenticationSuccessHandler;
         this.oAuth2AuthenticationFailureHandler = oAuth2AuthenticationFailureHandler;
         this.authFilter = authFilter;
+        this.tokenProvider = tokenProvider;
         this.impersonationFilter = impersonationFilter;
         this.dynamicOauth2ProviderRepository = dynamicOauth2ProviderRepository;
         this.originValidationFilter = originValidationFilter;
@@ -101,11 +104,6 @@ public class SecurityFilterConfig {
     }
 
     @Bean
-    public HttpCookieOAuth2AuthorizationRequestRepository cookieAuthorizationRequestRepository() {
-        return new HttpCookieOAuth2AuthorizationRequestRepository();
-    }
-
-    @Bean
     public FilterRegistrationBean<OriginValidationFilter> originValidationFilterRegistration() {
         FilterRegistrationBean<OriginValidationFilter> registration =
                 new FilterRegistrationBean<>(originValidationFilter);
@@ -114,14 +112,14 @@ public class SecurityFilterConfig {
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http,
+                                           HttpSessionOAuth2AuthorizationRequestRepository authorizationRequests) throws Exception {
 
         CustomAuthorizationRequestResolver resolver = new CustomAuthorizationRequestResolver(this.clientRegistrationRepository);
-        HttpCookieOAuth2AuthorizationRequestRepository cookieRepo = cookieAuthorizationRequestRepository();
 
         // Renders a POST form instead of redirecting for providers flagged with authorizationMethod=POST
         PostAuthorizationRequestFilter postAuthorizationFilter = new PostAuthorizationRequestFilter(
-                resolver, cookieRepo, dynamicOauth2ProviderRepository);
+                resolver, authorizationRequests, dynamicOauth2ProviderRepository);
 
         http
                 .cors(Customizer.withDefaults())
@@ -182,7 +180,7 @@ public class SecurityFilterConfig {
                             .authorizationEndpoint(authEp->authEp
                                     .baseUri("/oauth2/authorize")
                                     .authorizationRequestResolver(resolver)
-                                    .authorizationRequestRepository(cookieRepo)
+                                    .authorizationRequestRepository(authorizationRequests)
                             )
                             .userInfoEndpoint(uie->uie.userService(customOAuth2UserService))
                             .successHandler(oAuth2AuthenticationSuccessHandler)
@@ -191,15 +189,15 @@ public class SecurityFilterConfig {
                 .logout(logout-> logout
                         .logoutUrl("/oauth2/logout")
                         .clearAuthentication(true)
-                        .invalidateHttpSession(true)
-                        .deleteCookies("JSESSIONID")
+                        .invalidateHttpSession(false)
                         .permitAll()
-                        .logoutSuccessHandler(new LogoutSuccessHandler(HttpStatus.OK))
+                        .logoutSuccessHandler(new LogoutSuccessHandler(HttpStatus.OK, tokenProvider))
                 );
 
         // Must run before Spring's redirect filter, which would otherwise issue a 302 for providers we handle
         http.addFilterBefore(postAuthorizationFilter, OAuth2AuthorizationRequestRedirectFilter.class);
 
+        http.addFilterBefore(new ClientContextFilter(), LogoutFilter.class);
         http.addFilterBefore(originValidationFilter, LogoutFilter.class);
         http.addFilterBefore(tokenAuthenticationFilter(), UsernamePasswordAuthenticationFilter.class);
         http.addFilterBefore(authFilter, UsernamePasswordAuthenticationFilter.class);
@@ -306,11 +304,11 @@ public class SecurityFilterConfig {
     private static final class PostAuthorizationRequestFilter extends OncePerRequestFilter {
 
         private final OAuth2AuthorizationRequestResolver authorizationRequestResolver;
-        private final HttpCookieOAuth2AuthorizationRequestRepository authorizationRequestRepository;
+        private final HttpSessionOAuth2AuthorizationRequestRepository authorizationRequestRepository;
         private final DynamicOauth2ProviderRepository providerRepository;
 
         private PostAuthorizationRequestFilter(OAuth2AuthorizationRequestResolver authorizationRequestResolver,
-                                               HttpCookieOAuth2AuthorizationRequestRepository authorizationRequestRepository,
+                                               HttpSessionOAuth2AuthorizationRequestRepository authorizationRequestRepository,
                                                DynamicOauth2ProviderRepository providerRepository) {
             this.authorizationRequestResolver = authorizationRequestResolver;
             this.authorizationRequestRepository = authorizationRequestRepository;
@@ -342,7 +340,6 @@ public class SecurityFilterConfig {
                 return;
             }
 
-            // Save the request in the cookie (crucial for OAuth2 state validation)
             authorizationRequestRepository.saveAuthorizationRequest(authorizationRequest, request, response);
 
             String providerName = provider

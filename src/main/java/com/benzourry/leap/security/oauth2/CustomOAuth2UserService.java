@@ -14,7 +14,6 @@ import com.benzourry.leap.service.AppService;
 import com.benzourry.leap.utility.Helper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.AuthenticationServiceException;
@@ -88,20 +87,14 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
          *
          * **/
         HttpServletRequest request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
-        HttpSession session = request.getSession(false);
-
         Long appId = null;
 
-        if (!Helper.isNullOrEmpty(request.getParameter("appId"))){
+        if (request.getAttribute(HttpSessionOAuth2AuthorizationRequestRepository.APP_ID_ATTRIBUTE) != null) {
+            appId = Long.parseLong(request.getAttribute(HttpSessionOAuth2AuthorizationRequestRepository.APP_ID_ATTRIBUTE).toString());
+        }else if (!Helper.isNullOrEmpty(request.getParameter("appId"))){
             // IF appId is passed in the request, use it
             String key = request.getParameter("appId");
             appId = Long.parseLong(key);
-        }else if (session!=null && session.getAttribute("appId")!= null && !Helper.isNullOrEmpty(session.getAttribute("appId")+"")) {
-            // IF xda dlm parameter, check dlm session
-            String key = session.getAttribute("appId").toString();
-            appId = Long.parseLong(key);
-            session.removeAttribute("appId");
-           // session.invalidate();
         }else{
             // IF xda dlm session, try check appPath dlm request. If ada load app n dptkan id
             if (request.getParameter("appPath")!=null){

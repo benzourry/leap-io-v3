@@ -60,9 +60,29 @@ When using external configuration with the Jackson 2 compatibility module, use t
 
 JSON API responses serialize `java.util.Date` values as Unix epoch milliseconds, including responses using `@JsonResponse` mixins.
 
-Browser authentication uses the `leap_auth` HttpOnly cookie. Configure `app.oauth2.authorized-redirect-uris` with the frontend callback URLs for every deployed frontend; their origins are also used to restrict credentialed CORS and browser state-changing requests. Production deployments must terminate HTTPS correctly so the auth cookie is marked `Secure`.
+Browser authentication uses separate `leap_designer_auth` and `leap_runtime_auth` HttpOnly cookies. The designer sends `X-Client-Context: designer`, including for Run As previews; the standalone runtime sends `X-Client-Context: runtime`. OAuth authorization navigations use `client_context` to preserve the same choice through the callback. Requests without a context continue to use the legacy `leap_auth` cookie for older clients; scoped requests never fall back to it. Existing browser sessions must sign in again after upgrading the frontends. Deploy the backend before the updated frontends.
+
+Configure `app.oauth2.authorized-redirect-uris` with the frontend callback URLs for every deployed frontend; their origins are also used to restrict credentialed CORS and browser state-changing requests. Production deployments must terminate HTTPS correctly so the auth cookie is marked `Secure`.
 
 JWTs use `app.auth.token-expiration-msec`; when unset or non-positive, the backend defaults to 24 hours. The authentication cookie expires with the JWT.
+
+Logout revokes the valid JWTs presented in the selected auth cookie, bearer header, and `token` parameter. Copies of those tokens can no longer authenticate or restore a session; independently issued tokens and API keys are not revoked. Logout in one context does not revoke the other context's independently issued token. Older JWTs are supported, although identical JWTs issued before this update cannot be distinguished. Newly issued JWTs have unique IDs. Requests already authenticated before logout may still finish.
+
+After logout, the next OAuth sign-in using UNIMAS ID, i-CATS ID, MyDigitalID, ssOne, or Microsoft Azure AD requests `prompt=login`. The identity provider controls the actual authentication experience; this does not end its session or sign the user out of other applications. Other providers, including Google and custom providers, retain their existing behavior and may sign in without re-authentication. The request is tracked by a context-specific HttpOnly browser cookie (up to 10 years), cleared only after a successful prompted OAuth sign-in; clearing or blocking cookies prevents this behavior. Clearing a runtime session while switching local test apps also triggers it.
+
+Revocation uses a shared database table and requires MariaDB/MySQL-compatible `ON DUPLICATE KEY UPDATE` support. All backend instances must use the same database and run this version; older instances will not enforce revocation. Deploy the schema before routing traffic to the new version. Hibernate creates the table when schema updates are enabled. Otherwise, apply the following migration:
+
+```sql
+CREATE TABLE revoked_auth_token (
+    token_hash VARCHAR(64) NOT NULL PRIMARY KEY,
+    expires_at BIGINT NOT NULL,
+    INDEX idx_revoked_auth_token_expiry (expires_at)
+);
+```
+
+Only SHA-256 token hashes are stored. Expired records are removed hourly; tokens without an expiry remain recorded. JWT validation now requires database access, and logout fails without clearing the auth cookie if revocation cannot be committed. Monitor database availability and cleanup failures.
+
+OAuth authorization requests are kept in the server-side HTTP session, valid for three minutes, and consumed once. Expired requests are removed on the next OAuth request or when the session expires. The browser must send the session cookie on the provider callback; configure its `Secure` and `SameSite` settings for the deployment and callback method. Multi-instance deployments require sticky sessions for OAuth initiation and callback: the consumption lock is local to each backend instance, so shared session storage alone does not ensure atomic consumption across instances. In-flight OAuth logins started before deployment must be restarted.
 
 ### Setup
 
