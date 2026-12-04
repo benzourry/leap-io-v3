@@ -21,7 +21,7 @@ public class AuthorizationLogic {
 
         if (authentication != null && authentication.getPrincipal() instanceof UserPrincipal) {
             UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
-            return principal.getAppId() == -1;
+            return Long.valueOf(-1L).equals(principal.getAppId());
         }
         return false;
     }

@@ -33,7 +33,8 @@ import java.util.Set;
 public class UserAssistantConfigController {
     private static final Set<String> CAPABILITIES = Set.of(
             "formFill", "formSave", "formSubmit", "formSummarize", "datasetList",
-            "datasetAdd", "datasetImport", "dashboardSummarize", "screenRead", "lookupSave", "lookupImport");
+            "datasetAdd", "datasetImport", "dashboardSummarize", "screenRead",
+            "lookupSave", "lookupImport", "lookupEdit", "lookupRemove");
     private static final Set<String> RESOURCES = Set.of("form", "dataset", "dashboard", "screen", "lookup");
 
     public record Settings(boolean enabled, String name, String greeting, String instructions,

@@ -1005,6 +1005,13 @@ public class LookupService {
         lookupEntryRepository.deleteById(id);
     }
 
+    public LookupEntry findLookupEntry(Long lookupId, Long entryId) {
+        if (lookupId == null || entryId == null) return null;
+        return lookupEntryRepository.findById(entryId)
+               .filter(entry -> entry.getLookup() != null && lookupId.equals(entry.getLookup().getId()))
+               .orElse(null);
+    }
+
     public Page<Lookup> findByAppId(String searchText, Long appId, Pageable pageable) {
         searchText = "%" + searchText.toUpperCase() + "%";
         return lookupRepository.findByAppId(searchText, appId, pageable);
