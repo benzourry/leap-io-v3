@@ -975,11 +975,20 @@ public class UserAssistantRuntimeController {
         return settings.capabilities() != null && Boolean.TRUE.equals(settings.capabilities().get(capability));
     }
     private App checkUser(long appId, UserPrincipal principal) {
-        if (principal == null || principal.getId() == null || principal.getId() <= 0
+        if (principal == null || principal.getId() == null
                 || !Objects.equals(principal.getAppId(), appId)) {
             throw denied("The current user cannot be verified for this app.");
         }
         App app = apps.findById(appId).orElseThrow(() -> denied("The current app cannot be verified."));
+        if (principal.getId() == -1L) {
+            if (!isCreatorPreview(app)) {
+                throw denied("The current user cannot access this app.");
+            }
+            return app;
+        }
+        if (principal.getId() <= 0) {
+            throw denied("The current user cannot be verified for this app.");
+        }
         User user = users.findById(principal.getId()).orElseThrow(() -> denied("The current user cannot be verified."));
         if (!Objects.equals(user.getAppId(), appId) || !Objects.equals(user.getEmail(), principal.getEmail())
                 || "rejected".equals(user.getStatus())

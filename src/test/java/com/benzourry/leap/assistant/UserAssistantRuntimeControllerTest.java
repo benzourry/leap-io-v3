@@ -155,6 +155,17 @@ class UserAssistantRuntimeControllerTest {
     }
 
     @Test
+    void allowsCreatorPreviewGhostUserDuringPreview() {
+        app.setLive(false);
+        app.setEmail("owner@example.test");
+        var ghost = new UserPrincipal(-1L, "ghost@example.test", "", 1L, null, List.of());
+        var authentication = new UsernamePasswordAuthenticationToken(ghost, null, ghost.getAuthorities());
+        authentication.setDetails(Map.of("isImpersonation", true, "impersonatorEmail", "owner@example.test"));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        assertTrue(controller.availability(1L, ghost).enabled());
+    }
+
+    @Test
     void rejectsDisabledCapabilitiesAndOutOfScopeResourcesBeforeAccessingModel() {
         settings(true, false, List.of(10L));
         assertThrows(ResponseStatusException.class, () -> controller.chat(1L, principal, question("form", 10L)));
