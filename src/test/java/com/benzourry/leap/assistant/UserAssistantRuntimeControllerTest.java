@@ -448,6 +448,201 @@ class UserAssistantRuntimeControllerTest {
     }
 
     @Test
+    void datasetIntentReportsEditAndRemoveOnlyWhenTheirCapabilitiesAreEnabled() {
+        datasetForAssistant();
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+        when(model.chat(any(ChatRequest.class))).thenReturn(
+                ChatResponse.builder().aiMessage(AiMessage.from("{\"intent\":\"edit\"}")).build());
+        config.setConfig(mapper.valueToTree(new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model",
+                Map.of("datasetAdd", true, "datasetEdit", true, "datasetRemove", true),
+                Map.of("dataset", List.of(10L)))));
+        assertEquals("edit", controller.datasetIntent(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetIntentRequest("rename the entry", false)).intent());
+
+        var request = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(model).chat(request.capture());
+        String system = request.getValue().messages().get(0).toString();
+        assertTrue(system.contains("add"));
+        assertTrue(system.contains("edit"));
+        assertTrue(system.contains("remove"));
+
+        config.setConfig(mapper.valueToTree(new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model", Map.of("datasetAdd", true),
+                Map.of("dataset", List.of(10L)))));
+        var error = assertThrows(ResponseStatusException.class, () -> controller.datasetIntent(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetIntentRequest("rename the entry", false)));
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+
+        config.setConfig(mapper.valueToTree(new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model", Map.of("datasetList", true),
+                Map.of("dataset", List.of(10L)))));
+        assertThrows(ResponseStatusException.class, () -> controller.datasetIntent(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetIntentRequest("rename the entry", false)));
+    }
+
+    @Test
+    void datasetEditExtractsFromVerifiedVisibleCandidatesOnly() {
+        datasetForChange(true, true);
+        var item = new com.benzourry.leap.model.DatasetItem();
+        item.setCode("name");
+        datasets.findById(10L).orElseThrow().setItems(List.of(item));
+        when(formSchema.findEditableEntry(20L, 100L, principal.getEmail()))
+                .thenReturn(datasetEntry(100L, Map.of("name", "Alice")));
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("{\"entryId\":100,\"data\":{\"name\":\"Alicia\"}}")).build());
+
+        var change = controller.extractDatasetEdit(1L, 10L, principal, new UserAssistantRuntimeController
+                .DatasetChangeRequest("rename Alice to Alicia", List.of(
+                        new UserAssistantRuntimeController.DatasetCandidate(100L, "Alice"),
+                        new UserAssistantRuntimeController.DatasetCandidate(200L, "#200"))));
+        assertEquals(100L, change.entryId());
+        assertEquals("Alicia", change.data().path("name").asText());
+
+        var request = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(model).chat(request.capture());
+        assertTrue(request.getValue().messages().get(0).toString().contains("\"label\":\"Alice\""));
+
+        assertThrows(ResponseStatusException.class, () -> controller.extractDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetChangeRequest("rename", List.of())));
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("{\"entryId\":999,\"data\":{\"name\":\"Alicia\"}}")).build());
+        assertThrows(ResponseStatusException.class, () -> controller.extractDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetChangeRequest("rename", List.of(
+                        new UserAssistantRuntimeController.DatasetCandidate(100L, "Alice")))));
+    }
+
+    @Test
+    void datasetEditAppliesValidatedMergeAndRejectsUnverifiedEntries() throws Exception {
+        Form form = datasetForChange(true, true);
+        Entry entry = datasetEntry(100L, Map.of("name", "Alice", "age", 30));
+        when(formSchema.findFormEntry(20L, 100L)).thenReturn(entry);
+
+        assertEquals(1, controller.applyDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetApply(100L, mapper.valueToTree(Map.of("age", 31)))).saved());
+
+        var saved = ArgumentCaptor.forClass(Entry.class);
+        verify(entryService).save(eq(20L), saved.capture(), isNull(), eq(principal.getEmail()), eq(true));
+        assertEquals(100L, saved.getValue().getId());
+        assertEquals("Alice", saved.getValue().getData().path("name").asText());
+        assertEquals(31, saved.getValue().getData().path("age").asInt());
+
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetApply(100L, mapper.valueToTree(Map.of("age", "old")))));
+
+        when(formSchema.findFormEntry(20L, 200L)).thenReturn(null);
+        when(formSchema.schema(20L, "edit", 200L, principal.getEmail())).thenThrow(new ResponseStatusException(
+                HttpStatus.FORBIDDEN, "Entry editing access cannot be verified."));
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetApply(200L, mapper.valueToTree(Map.of("age", 31)))));
+
+        when(formSchema.schema(20L, "edit", 300L, principal.getEmail())).thenThrow(new ResponseStatusException(
+                HttpStatus.FORBIDDEN, "Entry editing access cannot be verified."));
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetApply(300L, mapper.valueToTree(Map.of("age", 31)))));
+
+        form.setValidateSave(true);
+        when(formService.getJsonSchema(form)).thenReturn(
+                "{\"type\":\"object\",\"required\":[\"name\"],\"properties\":{\"name\":{\"type\":\"string\"}}}");
+        entry.setData(mapper.valueToTree(Map.of("age", 30)));
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetApply(100L, mapper.valueToTree(Map.of("age", 31)))));
+        verify(entryService, times(1)).save(eq(20L), any(Entry.class), isNull(), eq(principal.getEmail()), eq(true));
+    }
+
+    @Test
+    void datasetRemoveDeletesOnlyVerifiedOwnedEntries() throws Exception {
+        datasetForChange(true, true);
+        when(formSchema.findChangeableEntry(20L, 100L, principal.getEmail()))
+                .thenReturn(datasetEntry(100L, Map.of("name", "Alice")));
+
+        assertEquals(1, controller.applyDatasetRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetRemove(100L)).saved());
+        verify(entryService).deleteEntry(100L, principal.getEmail());
+
+        when(formSchema.findChangeableEntry(20L, 200L, principal.getEmail())).thenReturn(null);
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetRemove(200L)));
+        verify(entryService, never()).deleteEntry(eq(200L), anyString());
+
+        datasetForChange(true, false);
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetRemove(100L)));
+        verify(entryService, times(1)).deleteEntry(anyLong(), anyString());
+    }
+
+    @Test
+    void datasetRemoveExtractsTheCandidateChosenByTheAssistant() {
+        datasetForChange(true, true);
+        when(formSchema.findChangeableEntry(20L, 100L, principal.getEmail()))
+                .thenReturn(datasetEntry(100L, Map.of("name", "Alice")));
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+        when(model.chat(any(ChatRequest.class))).thenReturn(
+                ChatResponse.builder().aiMessage(AiMessage.from("{\"entryId\":100}")).build());
+
+        var removal = controller.extractDatasetRemoval(1L, 10L, principal, new UserAssistantRuntimeController
+                .DatasetChangeRequest("delete Alice", List.of(
+                        new UserAssistantRuntimeController.DatasetCandidate(100L, "Alice"))));
+        assertEquals(100L, removal.entryId());
+    }
+
+    @Test
+    void datasetEditAndRemoveRejectDisabledConditionsAndUnverifiableForms() {
+        Form form = datasetForChange(true, true);
+        Dataset dataset = datasets.findById(10L).orElseThrow();
+        dataset.setX(mapper.valueToTree(Map.of("canAdd", true, "editPre", "$user$.disabled")));
+        assertThrows(ResponseStatusException.class, () -> controller.extractDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetChangeRequest("rename", List.of(
+                        new UserAssistantRuntimeController.DatasetCandidate(100L, "Alice")))));
+        dataset.setX(mapper.valueToTree(Map.of("canAdd", true, "deletePre", "$user$.disabled")));
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetRemove(100L)));
+        dataset.setX(mapper.valueToTree(Map.of("canAdd", true)));
+        form.setCanEdit(false);
+        assertThrows(ResponseStatusException.class, () -> controller.extractDatasetEdit(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetChangeRequest("rename", List.of(
+                        new UserAssistantRuntimeController.DatasetCandidate(100L, "Alice")))));
+        form.setCanEdit(true);
+        dataset.setForm(null);
+        assertThrows(ResponseStatusException.class, () -> controller.applyDatasetRemoval(1L, 10L, principal,
+                new UserAssistantRuntimeController.DatasetRemove(100L)));
+        verifyNoInteractions(entryService, models);
+    }
+
+    private Form datasetForChange(boolean canEdit, boolean canRemove) {
+        Form form = datasetForAssistant();
+        form.setCanEdit(canEdit);
+        config.setConfig(mapper.valueToTree(new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model",
+                Map.of("datasetAdd", true, "datasetEdit", canEdit, "datasetRemove", canRemove),
+                Map.of("dataset", List.of(10L)))));
+        when(formSchema.schema(20L, "edit", null, principal.getEmail())).thenReturn(editSchema());
+        when(formSchema.schema(20L, "edit", 100L, principal.getEmail())).thenReturn(editSchema());
+        return form;
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode editSchema() {
+        var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
+        var properties = schema.putObject("properties");
+        properties.putObject("name").put("type", "string");
+        properties.putObject("age").put("type", "number");
+        return schema;
+    }
+
+    private Entry datasetEntry(long id, Map<String, Object> data) {
+        Entry entry = new Entry();
+        entry.setId(id);
+        entry.setEmail(principal.getEmail());
+        entry.setCurrentStatus(Entry.STATUS_DRAFTED);
+        entry.setData(mapper.valueToTree(data));
+        return entry;
+    }
+
+    @Test
     void rejectsUnmatchedDashboardAndRestrictedScreenGroups() {
         var settings = new UserAssistantConfigController.Settings(true, "Helper", "", "",
                 "https://example.test/v1", "model",

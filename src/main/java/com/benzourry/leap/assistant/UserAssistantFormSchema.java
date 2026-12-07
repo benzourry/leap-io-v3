@@ -59,6 +59,31 @@ public class UserAssistantFormSchema {
     }
 
     @Transactional(readOnly = true)
+    public Entry findFormEntry(long formId, Long entryId) {
+        if (entryId == null || entryId <= 0) return null;
+        return entries.findById(entryId)
+                .filter(entry -> Objects.equals(entry.getFormId(), formId))
+                .orElse(null);
+    }
+
+    /** A dataset entry the current user owns and may still change through the assistant. */
+    @Transactional(readOnly = true)
+    public Entry findEditableEntry(long formId, Long entryId, String email) {
+        Entry entry = findFormEntry(formId, entryId);
+        if (entry == null || email == null || !Objects.equals(entry.getEmail(), email)) return null;
+        return Entry.STATUS_DRAFTED.equals(entry.getCurrentStatus()) || entry.isCurrentEdit() ? entry : null;
+    }
+
+    /** A dataset entry the current user owns or approves. */
+    @Transactional(readOnly = true)
+    public Entry findChangeableEntry(long formId, Long entryId, String email) {
+        Entry entry = findFormEntry(formId, entryId);
+        if (entry == null || email == null || email.isBlank()) return null;
+        if (isEntryOwner(formId, entryId, email) || isEntryApprover(formId, entryId, email)) return entry;
+        return null;
+    }
+
+    @Transactional(readOnly = true)
     public ObjectNode schema(long formId, String action, Long entryId, String email) {
         Form form = forms.findById(formId).orElseThrow(() -> denied("Form cannot be verified."));
         if (!"add".equals(action) && !"edit".equals(action)) {
@@ -67,8 +92,8 @@ public class UserAssistantFormSchema {
         if ("add".equals(action) && (entryId != null || form.isInactive() || form.isSingle())) {
             throw denied("This form cannot be filled as a new entry.");
         }
-        if ("edit".equals(action)) {
-            if (entryId == null || !form.isCanEdit()) throw denied("This entry cannot be edited.");
+        if ("edit".equals(action) && entryId != null) {
+            if (!form.isCanEdit()) throw denied("This entry cannot be edited.");
             Entry entry = entries.findById(entryId).orElseThrow(() -> denied("Entry cannot be verified."));
             if (!Objects.equals(entry.getFormId(), formId) || !Objects.equals(entry.getEmail(), email)
                     || (!Entry.STATUS_DRAFTED.equals(entry.getCurrentStatus()) && !entry.isCurrentEdit())) {
