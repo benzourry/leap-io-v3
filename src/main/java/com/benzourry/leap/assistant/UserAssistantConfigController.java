@@ -34,8 +34,9 @@ public class UserAssistantConfigController {
     private static final Set<String> CAPABILITIES = Set.of(
             "formFill", "formSave", "formSubmit", "formSummarize", "datasetList",
             "datasetAdd", "datasetImport", "dashboardSummarize", "screenRead",
-            "lookupSave", "lookupImport", "lookupEdit", "lookupRemove");
-    private static final Set<String> RESOURCES = Set.of("form", "dataset", "dashboard", "screen", "lookup");
+            "lookupSave", "lookupImport", "lookupEdit", "lookupRemove",
+            "resourceSearch", "resourceNavigate", "workflowSuggest", "startRead");
+    private static final Set<String> RESOURCES = Set.of("form", "dataset", "dashboard", "screen", "lookup", "start");
 
     public record Settings(boolean enabled, String name, String greeting, String instructions,
                            String apiBaseUrl, String model, Map<String, Boolean> capabilities,
@@ -87,6 +88,18 @@ public class UserAssistantConfigController {
             throw badRequest("Assistant settings are required.");
         }
         Settings settings = request.settings();
+        java.util.LinkedHashMap<String, Boolean> normalizedCapabilities = new java.util.LinkedHashMap<>();
+        if (settings.capabilities() != null) normalizedCapabilities.putAll(settings.capabilities());
+        normalizedCapabilities.putIfAbsent("resourceSearch", false);
+        normalizedCapabilities.putIfAbsent("resourceNavigate", false);
+        normalizedCapabilities.putIfAbsent("workflowSuggest", false);
+        normalizedCapabilities.putIfAbsent("startRead", false);
+        java.util.LinkedHashMap<String, java.util.List<Long>> normalizedResources = new java.util.LinkedHashMap<>();
+        if (settings.resources() != null) normalizedResources.putAll(settings.resources());
+        normalizedResources.putIfAbsent("start", java.util.List.of(appId));
+        settings = new Settings(settings.enabled(), settings.name(), settings.greeting(), settings.instructions(),
+                settings.apiBaseUrl(), settings.model(), normalizedCapabilities, normalizedResources,
+                settings.profileFields());
         validate(settings);
         UserAssistantConfig config = repository.findById(appId).orElseGet(UserAssistantConfig::new);
         Settings previous = config.getConfig() == null ? null : mapper.convertValue(config.getConfig(), Settings.class);
