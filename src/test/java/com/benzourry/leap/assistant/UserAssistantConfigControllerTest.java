@@ -107,6 +107,44 @@ class UserAssistantConfigControllerTest {
     }
 
     @Test
+    void acceptsDotSeparatedProfileFieldsButNotIndexesOrNestedCredentials() {
+        assertTrue(UserAssistantConfigController.isAllowedProfileField("name"));
+        assertTrue(UserAssistantConfigController.isAllowedProfileField("staff.department"));
+        assertTrue(UserAssistantConfigController.isAllowedProfileField("realm_access.roles"));
+        assertFalse(UserAssistantConfigController.isAllowedProfileField("roles.0"));
+        assertFalse(UserAssistantConfigController.isAllowedProfileField("realm_access.password"));
+        assertFalse(UserAssistantConfigController.isAllowedProfileField("profile.pin"));
+        assertFalse(UserAssistantConfigController.isAllowedProfileField("/staff"));
+        assertFalse(UserAssistantConfigController.isAllowedProfileField("$.staff"));
+        assertFalse(UserAssistantConfigController.isAllowedProfileField("a.b.c.d.e"));
+        assertFalse(UserAssistantConfigController.isAllowedProfileField(""));
+    }
+
+    @Test
+    void savesDotSeparatedProfileFields() {
+        allow();
+        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var original = settings("https://example.com/v1");
+        var withPaths = new UserAssistantConfigController.Settings(original.enabled(), original.name(),
+                original.greeting(), original.instructions(), original.apiBaseUrl(), original.model(),
+                original.capabilities(), original.resources(), List.of("name", "staff.department", "realm_access.roles"));
+        var result = controller.save(1L, principal, new UserAssistantConfigController.SaveRequest(withPaths, "key"));
+        assertEquals(List.of("name", "staff.department", "realm_access.roles"), result.settings().profileFields());
+    }
+
+    @Test
+    void storesDefaultProfileFieldsWhenNoneAreConfigured() {
+        allow();
+        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var original = settings("https://example.com/v1");
+        var cleared = new UserAssistantConfigController.Settings(original.enabled(), original.name(),
+                original.greeting(), original.instructions(), original.apiBaseUrl(), original.model(),
+                original.capabilities(), original.resources(), List.of());
+        var result = controller.save(1L, principal, new UserAssistantConfigController.SaveRequest(cleared, "key"));
+        assertEquals(List.of("name", "email"), result.settings().profileFields());
+    }
+
+    @Test
     void exposesTheCapabilityCatalog() {
         allow();
         var capabilities = controller.catalog(1L, principal);

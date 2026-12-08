@@ -23,9 +23,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/app/{appId}/user-assistant")
@@ -44,6 +46,14 @@ public class UserAssistantConfigController {
     public record SaveRequest(Settings settings, String apiKey) {}
     public record SettingsResponse(Settings settings, boolean apiKeyConfigured) {}
     public record ModelsRequest(String apiBaseUrl, String apiKey) {}
+
+    private static final int PROFILE_FIELD_MAX_LENGTH = 128;
+    static final List<String> DEFAULT_PROFILE_FIELDS = List.of("name", "email");
+    private static final Pattern PROFILE_FIELD = Pattern
+            .compile("[A-Za-z][A-Za-z0-9_]{0,63}(\\.[A-Za-z][A-Za-z0-9_]{0,63}){0,3}");
+    private static final Pattern PROFILE_FIELD_SECRET = Pattern.compile(
+            ".*(password|passwd|passphrase|secret|token|credential|authorization|cookie|api_?key|private_?key|access_?key|client_?key|signing_?key|jwt).*");
+    private static final Set<String> PROFILE_FIELD_BLOCKED = Set.of("pin", "otp", "mfa");
 
     private final UserAssistantConfigRepository repository;
     private final AppService appService;
@@ -99,9 +109,11 @@ public class UserAssistantConfigController {
         if (settings.resources() != null) normalizedResources.putAll(settings.resources());
         catalog.resourceKeys().forEach(type -> normalizedResources.putIfAbsent(type, java.util.List.of()));
         normalizedResources.putIfAbsent("start", java.util.List.of(appId));
+        List<String> profileFields = settings.profileFields() == null || settings.profileFields().isEmpty()
+                ? DEFAULT_PROFILE_FIELDS : settings.profileFields();
         settings = new Settings(settings.enabled(), settings.name(), settings.greeting(), settings.instructions(),
                 settings.apiBaseUrl(), settings.model(), normalizedCapabilities, normalizedResources,
-                settings.profileFields());
+                profileFields);
         validate(settings);
         UserAssistantConfig config = repository.findById(appId).orElseGet(UserAssistantConfig::new);
         Settings previous = config.getConfig() == null ? null : mapper.convertValue(config.getConfig(), Settings.class);
@@ -173,7 +185,7 @@ public class UserAssistantConfigController {
         }
         if (settings.profileFields() != null && (settings.profileFields().size() > 50
                 || settings.profileFields().stream().anyMatch(field -> !isAllowedProfileField(field)))) {
-            throw badRequest("Invalid profile field. Use scalar field names without credential or token fields.");
+            throw badRequest("Invalid profile field. Use field names or dot-separated paths without credential or token fields.");
         }
         if (settings.enabled() || (settings.apiBaseUrl() != null && !settings.apiBaseUrl().isBlank())
                 || (settings.model() != null && !settings.model().isBlank())) {
@@ -182,10 +194,16 @@ public class UserAssistantConfigController {
     }
 
     static boolean isAllowedProfileField(String field) {
-        if (field == null || !field.matches("[A-Za-z][A-Za-z0-9_]{0,63}")) return false;
-        String normalized = field.toLowerCase(java.util.Locale.ROOT);
-        return !normalized.matches(".*(password|passwd|passphrase|secret|token|credential|authorization|cookie|api_?key|private_?key|access_?key|client_?key|signing_?key|jwt).*")
-                && !Set.of("pin", "otp", "mfa").contains(normalized);
+        if (field == null || field.length() > PROFILE_FIELD_MAX_LENGTH || !PROFILE_FIELD.matcher(field).matches()) {
+            return false;
+        }
+        for (String segment : field.split("\\.")) {
+            String normalized = segment.toLowerCase(Locale.ROOT);
+            if (PROFILE_FIELD_SECRET.matcher(normalized).matches() || PROFILE_FIELD_BLOCKED.contains(normalized)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void validateKey(String key) {

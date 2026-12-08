@@ -1133,11 +1133,17 @@ class UserAssistantRuntimeControllerTest {
     void sharesOnlyConfiguredSafeProfileFieldsAfterExplicitOptIn() {
         var settings = new UserAssistantConfigController.Settings(true, "Helper", "", "",
                 "https://example.test/v1", "model", Map.of("formFill", true),
-                Map.of("form", List.of(10L)), List.of("name", "email", "department", "access_token", "nested"));
+                Map.of("form", List.of(10L)), List.of("name", "email", "department", "access_token", "nested",
+                        "staff.department", "realm_access.roles"));
         config.setConfig(mapper.valueToTree(settings));
         user.setName("Alice");
         user.setAttributes(mapper.valueToTree(Map.of("department", "Sales", "access_token", "private-token",
-                "nested", Map.of("password", "private-password"), "unselected", "private-unselected")));
+                "nested", Map.of("password", "private-password"),
+                "staff", Map.of("department", "Engineering", "password", "private-staff-password"),
+                "realm_access", Map.of("roles", List.of("auditor", "reviewer"),
+                        "password", "private-nested-password",
+                        "details", List.of(Map.of("name", "private-object-array"))),
+                "unselected", "private-unselected")));
         Form form = new Form();
         form.setAppId(1L);
         when(forms.findById(10L)).thenReturn(Optional.of(form));
@@ -1159,14 +1165,83 @@ class UserAssistantRuntimeControllerTest {
         assertTrue(withProfile.contains("Alice"));
         assertTrue(withProfile.contains("user@example.test"));
         assertTrue(withProfile.contains("Sales"));
+        assertTrue(withProfile.contains("Engineering"));
+        assertTrue(withProfile.contains("auditor"));
+        assertTrue(withProfile.contains("reviewer"));
+        assertTrue(withProfile.contains("[\"auditor\",\"reviewer\"]"));
         assertFalse(withProfile.contains("private-token"));
         assertFalse(withProfile.contains("private-password"));
+        assertFalse(withProfile.contains("private-staff-password"));
+        assertFalse(withProfile.contains("private-nested-password"));
+        assertFalse(withProfile.contains("private-object-array"));
         assertFalse(withProfile.contains("private-unselected"));
         when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
                 .aiMessage(AiMessage.from("{\"data\":{}}")).build());
         var empty = assertThrows(ResponseStatusException.class, () -> controller.extractForm(1L, 10L, principal,
                 new UserAssistantRuntimeController.FormExtraction("add", null, "Fill", false)));
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, empty.getStatusCode());
+    }
+
+    @Test
+    void acceptsAttributesPrefixedProfileFields() {
+        var settings = new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model", Map.of("formFill", true),
+                Map.of("form", List.of(10L)),
+                List.of("name", "email", "attributes.departmentName", "user.attributes.extra.designation",
+                        "attributes.extra.grade"));
+        config.setConfig(mapper.valueToTree(settings));
+        user.setName("Razif");
+        user.setAttributes(mapper.valueToTree(Map.of(
+                "departmentName", "Pusat Digital Tun Abg Hj Openg",
+                "extra", Map.of("designation", "Pegawai Teknologi Maklumat", "grade", "F10",
+                        "nationalId", "871206525333"))));
+        Form form = new Form();
+        form.setAppId(1L);
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
+        schema.putObject("properties").putObject("name").put("type", "string");
+        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("{\"data\":{\"name\":\"Razif\"}}")).build());
+
+        controller.extractForm(1L, 10L, principal, new UserAssistantRuntimeController.FormExtraction("add", null, "Fill", true));
+        String prompt = captureFormsRequests(1).get(0).messages().toString();
+        assertTrue(prompt.contains("Pusat Digital Tun Abg Hj Openg"));
+        assertTrue(prompt.contains("Pegawai Teknologi Maklumat"));
+        assertTrue(prompt.contains("F10"));
+        assertFalse(prompt.contains("871206525333"));
+        assertTrue(prompt.contains("departmentName"));
+        assertFalse(prompt.contains("attributes.departmentName"));
+    }
+
+    @Test
+    void fallsBackToNameAndEmailWhenNoProfileFieldsAreConfigured() {
+        var settings = new UserAssistantConfigController.Settings(true, "Helper", "", "",
+                "https://example.test/v1", "model", Map.of("formFill", true),
+                Map.of("form", List.of(10L)), List.of());
+        config.setConfig(mapper.valueToTree(settings));
+        user.setName("Alice");
+        user.setEmail("user@example.test");
+        user.setAttributes(mapper.valueToTree(Map.of("department", "Sales")));
+        Form form = new Form();
+        form.setAppId(1L);
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
+        schema.putObject("properties").putObject("name").put("type", "string");
+        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("{\"data\":{\"name\":\"Alice\"}}")).build());
+
+        assertEquals(List.of("name", "email"), controller.availability(1L, principal).profileFields());
+        controller.extractForm(1L, 10L, principal, new UserAssistantRuntimeController.FormExtraction("add", null, "Fill", true));
+        String prompt = captureFormsRequests(1).get(0).messages().toString();
+        assertTrue(prompt.contains("Alice"));
+        assertTrue(prompt.contains("user@example.test"));
+        assertFalse(prompt.contains("Sales"));
     }
 
     @Test
