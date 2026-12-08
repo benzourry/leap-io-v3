@@ -33,7 +33,8 @@ import java.util.Set;
 public class UserAssistantConfigController {
     private static final Set<String> CAPABILITIES = Set.of(
             "formFill", "formSave", "formSubmit", "formSummarize", "datasetList",
-            "datasetAdd", "datasetImport", "dashboardSummarize", "screenRead",
+            "datasetAdd", "datasetImport", "datasetEdit", "datasetRemove",
+            "dashboardSummarize", "screenRead",
             "lookupSave", "lookupImport", "lookupEdit", "lookupRemove",
             "resourceSearch", "resourceNavigate", "workflowSuggest", "startRead");
     private static final Set<String> RESOURCES = Set.of("form", "dataset", "dashboard", "screen", "lookup", "start");
@@ -94,6 +95,8 @@ public class UserAssistantConfigController {
         normalizedCapabilities.putIfAbsent("resourceNavigate", false);
         normalizedCapabilities.putIfAbsent("workflowSuggest", false);
         normalizedCapabilities.putIfAbsent("startRead", false);
+        normalizedCapabilities.putIfAbsent("datasetEdit", false);
+        normalizedCapabilities.putIfAbsent("datasetRemove", false);
         java.util.LinkedHashMap<String, java.util.List<Long>> normalizedResources = new java.util.LinkedHashMap<>();
         if (settings.resources() != null) normalizedResources.putAll(settings.resources());
         normalizedResources.putIfAbsent("start", java.util.List.of(appId));
