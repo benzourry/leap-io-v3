@@ -3,6 +3,7 @@ package com.benzourry.leap.filter;
 import com.benzourry.leap.model.*;
 import com.benzourry.leap.utility.Helper;
 import com.benzourry.leap.utility.OptionalBooleanBuilder;
+import com.benzourry.leap.utility.SearchTextTokens;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.criteria.*;
 import lombok.Builder;
@@ -53,14 +54,8 @@ public class EntryFilter {
 
             List<Predicate> predicates = new OptionalBooleanBuilder(cb)
                     .notNullAnd(searchText, cb.or(
-                            cb.isNotNull(cb.function("JSON_SEARCH", String.class,
-                                    cb.lower(cb.function("JSON_UNQUOTE", String.class, root.get("data"))),
-                                    cb.literal("all"),
-                                    cb.lower(cb.literal("%" + searchText + "%")))),
-                            cb.isNotNull(cb.function("JSON_SEARCH", String.class,
-                                    cb.lower(cb.function("JSON_UNQUOTE", String.class, mapJoinPrev.get("data"))),
-                                    cb.literal("all"),
-                                    cb.lower(cb.literal("%" + searchText + "%"))))
+                            freeTextPredicate(cb, root.get("data")),
+                            freeTextPredicate(cb, mapJoinPrev.get("data"))
                     ))
                     .notNullAnd(submissionDateFrom, cb.greaterThan(root.get("submissionDate"), submissionDateFrom))
                     .notNullAnd(submissionDateTo, cb.lessThan(root.get("submissionDate"), submissionDateTo))
@@ -244,6 +239,24 @@ public class EntryFilter {
 
             return cb.and(cb.and(predicates.toArray(new Predicate[0])), params);
         };
+    }
+
+    /**
+     * Tokenised free-text search: all whitespace separated tokens must appear in the entry
+     * document (or in its previous revision). This keeps a single full document scan per token
+     * instead of the previous JSON_SEARCH call, which only ever matched whole string values.
+     */
+    private Predicate freeTextPredicate(CriteriaBuilder cb, Expression<?> json) {
+        List<String> tokens = SearchTextTokens.tokenize(searchText);
+        if (tokens.isEmpty()) {
+            return cb.conjunction();
+        }
+        Expression<String> document = cb.lower(cb.function("JSON_UNQUOTE", String.class, json));
+        List<Predicate> predicates = new ArrayList<>(tokens.size());
+        for (String token : tokens) {
+            predicates.add(cb.like(document, SearchTextTokens.toLikePattern(token), SearchTextTokens.LIKE_ESCAPE));
+        }
+        return cb.and(predicates.toArray(new Predicate[0]));
     }
 
     private Predicate createPredicate(Root<Entry> root, CriteriaBuilder cb, Join<Entry, Entry> mapJoinPrev, String f, Object rawFilterObj) {

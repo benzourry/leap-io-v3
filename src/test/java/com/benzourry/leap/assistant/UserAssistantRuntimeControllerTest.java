@@ -222,7 +222,7 @@ class UserAssistantRuntimeControllerTest {
         when(forms.findById(10L)).thenReturn(Optional.of(form));
         var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
         schema.putObject("properties").putObject("name").put("type", "string");
-        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(formSchema.schema(10L, "add", null, principal.getEmail(), true)).thenReturn(schema);
         when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
         when(model.chat(any(ChatRequest.class))).thenReturn(
@@ -265,7 +265,7 @@ class UserAssistantRuntimeControllerTest {
         when(formSchema.isEntryOwner(10L, 55L, principal.getEmail())).thenReturn(true);
         var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
         schema.putObject("properties").putObject("name").put("type", "string");
-        when(formSchema.schema(10L, "edit", 55L, principal.getEmail())).thenReturn(schema);
+        when(formSchema.schema(10L, "edit", 55L, principal.getEmail(), true)).thenReturn(schema);
         when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
         when(model.chat(any(ChatRequest.class))).thenReturn(
@@ -940,7 +940,7 @@ class UserAssistantRuntimeControllerTest {
         when(lookups.findById(10L)).thenReturn(Optional.of(lookup));
         var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
         schema.putObject("properties").putObject("name").put("type", "string");
-        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(formSchema.schema(10L, "add", null, principal.getEmail(), true)).thenReturn(schema);
         when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
         when(model.chat(any(ChatRequest.class))).thenReturn(
@@ -1119,7 +1119,7 @@ class UserAssistantRuntimeControllerTest {
         when(forms.findById(10L)).thenReturn(Optional.of(form));
         var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
         schema.putObject("properties").putObject("name").put("type", "string");
-        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(formSchema.schema(10L, "add", null, principal.getEmail(), true)).thenReturn(schema);
         var valid = mapper.valueToTree(Map.of("name", "Alice"));
         assertEquals(valid, controller.verifyForm(1L, 10L, principal,
                 new UserAssistantRuntimeController.FormApply("add", null, valid)).data());
@@ -1149,7 +1149,7 @@ class UserAssistantRuntimeControllerTest {
         when(forms.findById(10L)).thenReturn(Optional.of(form));
         var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
         schema.putObject("properties").putObject("name").put("type", "string");
-        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(formSchema.schema(10L, "add", null, principal.getEmail(), true)).thenReturn(schema);
         when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
         when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
@@ -1200,7 +1200,7 @@ class UserAssistantRuntimeControllerTest {
         when(forms.findById(10L)).thenReturn(Optional.of(form));
         var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
         schema.putObject("properties").putObject("name").put("type", "string");
-        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(formSchema.schema(10L, "add", null, principal.getEmail(), true)).thenReturn(schema);
         when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
         when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
@@ -1230,7 +1230,7 @@ class UserAssistantRuntimeControllerTest {
         when(forms.findById(10L)).thenReturn(Optional.of(form));
         var schema = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
         schema.putObject("properties").putObject("name").put("type", "string");
-        when(formSchema.schema(10L, "add", null, principal.getEmail())).thenReturn(schema);
+        when(formSchema.schema(10L, "add", null, principal.getEmail(), true)).thenReturn(schema);
         when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
         when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()

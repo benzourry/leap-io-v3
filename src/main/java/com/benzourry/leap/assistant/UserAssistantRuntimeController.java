@@ -761,7 +761,7 @@ public class UserAssistantRuntimeController {
 
         Authorized authorized = authorize(appId, principal, "form", formId, "formFill",
                 new FormAccess(request.action(), request.entryId()));
-        JsonNode schema = formSchema.schema(formId, request.action(), request.entryId(), principal.getEmail());
+        JsonNode schema = formSchema.schema(formId, request.action(), request.entryId(), principal.getEmail(), true);
         var settings = authorized.settings();
         String system = "Extract only values supplied in the request, attachments, or the user's configured profile fields into the form JSON schema below. "
                 + "Return a JSON object with a data property containing the extracted fields. "
@@ -825,7 +825,7 @@ public class UserAssistantRuntimeController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid form values.");
         }
         authorize(appId, principal, "form", formId, "formFill", new FormAccess(request.action(), request.entryId()));
-        JsonNode schema = formSchema.schema(formId, request.action(), request.entryId(), principal.getEmail());
+        JsonNode schema = formSchema.schema(formId, request.action(), request.entryId(), principal.getEmail(), true);
         if (!Helper.validateJson(schema.toString(), request.data()).valid()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Form values no longer match the permitted fields.");
         }

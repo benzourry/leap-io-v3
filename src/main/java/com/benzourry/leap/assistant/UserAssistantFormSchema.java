@@ -85,6 +85,17 @@ public class UserAssistantFormSchema {
 
     @Transactional(readOnly = true)
     public ObjectNode schema(long formId, String action, Long entryId, String email) {
+        return schema(formId, action, entryId, email, false);
+    }
+
+    /**
+     * @param allowFormScripts true when filling a standalone form. Its initialization script has
+     *                         already run in the browser and computed fields are recalculated by
+     *                         the client after the values are applied. Direct dataset writes pass
+     *                         false because no client script runs before the entry is stored.
+     */
+    @Transactional(readOnly = true)
+    public ObjectNode schema(long formId, String action, Long entryId, String email, boolean allowFormScripts) {
         Form form = forms.findById(formId).orElseThrow(() -> denied("Form cannot be verified."));
         if (!"add".equals(action) && !"edit".equals(action)) {
             throw denied("Only add and edit forms can be filled.");
@@ -100,7 +111,8 @@ public class UserAssistantFormSchema {
                 throw denied("Entry editing access cannot be verified.");
             }
         }
-        if (hasText(form.getF()) || form.getItems().values().stream().anyMatch(item -> hasText(item.getF()))) {
+        if (!allowFormScripts
+                && (hasText(form.getF()) || form.getItems().values().stream().anyMatch(item -> hasText(item.getF())))) {
             throw denied("Forms with initialization or computed-field scripts cannot be filled automatically.");
         }
         try {

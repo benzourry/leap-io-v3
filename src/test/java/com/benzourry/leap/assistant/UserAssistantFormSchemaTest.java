@@ -77,6 +77,31 @@ class UserAssistantFormSchemaTest {
     }
 
     @Test
+    void formFillAllowsScriptsAndExcludesComputedFields() {
+        Form form = new Form();
+        form.setNav("simple");
+        form.setF("$['name'] = 'Default'");
+        Item name = item("name");
+        Item total = item("total");
+        total.setF("$['name'].length");
+        form.setItems(Map.of("name", name, "total", total));
+        Section main = new Section();
+        main.setType("section");
+        main.setItems(Set.of(sectionItem("name"), sectionItem("total")));
+        form.setSections(List.of(main));
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        when(cogna.getFormatter(10L, true)).thenReturn(Map.of("schema", """
+                {"type":"object","properties":{"name":{"type":"string"},"total":{"type":"number"}}}
+                """));
+
+        var properties = service.schema(10L, "add", null, "user@example.test", true).path("properties");
+        assertTrue(properties.has("name"));
+        assertFalse(properties.has("total"));
+        assertThrows(ResponseStatusException.class,
+                () -> service.schema(10L, "add", null, "user@example.test"));
+    }
+
+    @Test
     void refusesToFillAnotherUsersEntry() {
         Form form = new Form();
         form.setCanEdit(true);
