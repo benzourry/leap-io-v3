@@ -3,22 +3,30 @@ package com.benzourry.leap.assistant;
 import com.benzourry.leap.model.Entry;
 import com.benzourry.leap.model.Form;
 import com.benzourry.leap.model.Item;
+import com.benzourry.leap.model.LookupEntry;
 import com.benzourry.leap.model.Section;
 import com.benzourry.leap.model.SectionItem;
 import com.benzourry.leap.model.Tab;
 import com.benzourry.leap.repository.EntryRepository;
 import com.benzourry.leap.repository.FormRepository;
 import com.benzourry.leap.service.CognaService;
+import com.benzourry.leap.service.LookupService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -26,16 +34,22 @@ import java.util.Set;
 public class UserAssistantFormSchema {
     private static final Set<String> TYPES = Set.of("text", "number", "scale", "scaleTo5", "scaleTo10",
             "date", "checkbox", "color", "simpleOption");
+    /** Lookup-backed choices: only usable when the browser can show the option objects back. */
+    private static final Set<String> CHOICE_TYPES = Set.of("select", "radio");
     private static final Set<String> BLOCKED_FACETS = Set.of("none", "hidden", "view", "disabled");
+    private static final int MAX_OPTIONS = 50;
     private final FormRepository forms;
     private final EntryRepository entries;
     private final CognaService cogna;
+    private final LookupService lookups;
     private final ObjectMapper mapper;
 
-    public UserAssistantFormSchema(FormRepository forms, EntryRepository entries, CognaService cogna, ObjectMapper mapper) {
+    public UserAssistantFormSchema(FormRepository forms, EntryRepository entries, CognaService cogna,
+            LookupService lookups, ObjectMapper mapper) {
         this.forms = forms;
         this.entries = entries;
         this.cogna = cogna;
+        this.lookups = lookups;
         this.mapper = mapper;
     }
 
@@ -91,8 +105,10 @@ public class UserAssistantFormSchema {
     /**
      * @param allowFormScripts true when filling a standalone form. Its initialization script has
      *                         already run in the browser and computed fields are recalculated by
-     *                         the client after the values are applied. Direct dataset writes pass
-     *                         false because no client script runs before the entry is stored.
+     *                         the client after the values are applied, and fields with a post
+     *                         script are filled too since the client runs that script. Direct
+     *                         dataset writes pass false because no client script runs before the
+     *                         entry is stored.
      */
     @Transactional(readOnly = true)
     public ObjectNode schema(long formId, String action, Long entryId, String email, boolean allowFormScripts) {
@@ -122,6 +138,7 @@ public class UserAssistantFormSchema {
             }
             ObjectNode filtered = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
             ObjectNode properties = filtered.putObject("properties");
+            Map<Long, List<String[]>> optionCache = new HashMap<>();
             for (Section section : form.getSections()) {
                 if (section.getItems() == null || !sectionAllowed(section, form, action, email)) continue;
                 ObjectNode target = properties;
@@ -138,12 +155,12 @@ public class UserAssistantFormSchema {
                     target = row.putObject("properties");
                     sourceProperties = list.path("items").path("properties");
                     for (SectionItem sectionItem : section.getItems()) {
-                        addField(form, sectionItem, section, action, sourceProperties, target);
+                        addField(form, sectionItem, section, action, sourceProperties, target, allowFormScripts, optionCache);
                     }
                     if (!target.isEmpty()) properties.set(section.getCode(), listSchema);
                 } else if ("section".equals(section.getType())) {
                     for (SectionItem sectionItem : section.getItems()) {
-                        addField(form, sectionItem, section, action, sourceProperties, target);
+                        addField(form, sectionItem, section, action, sourceProperties, target, allowFormScripts, optionCache);
                     }
                 }
             }
@@ -157,15 +174,77 @@ public class UserAssistantFormSchema {
     }
 
     private void addField(Form form, SectionItem sectionItem, Section section, String action,
-            JsonNode source, ObjectNode target) {
+            JsonNode source, ObjectNode target, boolean allowFormScripts, Map<Long, List<String[]>> optionCache) {
         String code = sectionItem.getCode();
         Item item = form.getItems().get(code);
-        if (item == null || !safeCode(code) || item.getType() == null || !TYPES.contains(item.getType()) || item.isHidden() || item.isReadOnly()
-                || hasText(item.getPre()) || hasText(item.getPost()) || hasText(item.getF())
+        if (item == null || !safeCode(code) || item.getType() == null || item.isHidden() || item.isReadOnly()
+                || hasText(item.getPre()) || (!allowFormScripts && hasText(item.getPost())) || hasText(item.getF())
                 || (item.getSize() != null && item.getSize().contains("d-none"))
                 || blocked(item.getX(), action) || blocked(section.getX(), action)) return;
+        if (allowFormScripts && CHOICE_TYPES.contains(item.getType())) {
+            addChoiceField(item, code, target, optionCache);
+            return;
+        }
+        if (!TYPES.contains(item.getType())) return;
         JsonNode definition = source.get(code);
         if (definition != null && definition.isObject()) target.set(code, definition.deepCopy());
+    }
+
+    /**
+     * A lookup-backed select or radio is filled with the option object the browser expects
+     * ({@code {code, name}}), so the model gets the real codes instead of inventing labels.
+     */
+    private void addChoiceField(Item item, String code, ObjectNode target, Map<Long, List<String[]>> optionCache) {
+        List<String[]> options = options(item.getDataSource(), optionCache);
+        if (options.isEmpty()) return;
+        boolean multiple = item.getSubType() != null && item.getSubType().contains("multiple");
+
+        ArrayNode codes = mapper.createArrayNode();
+        List<String> listing = new ArrayList<>();
+        for (String[] option : options) {
+            codes.add(option[0]);
+            listing.add(option[0] + " = " + option[1]);
+        }
+
+        ObjectNode choice = mapper.createObjectNode().put("type", "object").put("additionalProperties", false);
+        choice.put("description", "One option: code from the enum and its name exactly as listed.");
+        ObjectNode choiceProperties = choice.putObject("properties");
+        choiceProperties.putObject("code").put("type", "string").set("enum", codes);
+        choiceProperties.putObject("name").put("type", "string");
+        choice.putArray("required").add("code").add("name");
+
+        String description = "Option " + (multiple ? "codes, choose one or more. " : "code, choose one. ")
+                + String.join("; ", listing);
+        ObjectNode definition = mapper.createObjectNode();
+        if (multiple) {
+            definition.put("type", "array").put("description", description);
+            definition.set("items", choice);
+        } else {
+            definition.setAll(choice);
+            definition.put("description", description);
+        }
+        target.set(code, definition);
+    }
+
+    /** Lookup options as {@code [code, name]} pairs, cached per lookup because a form often repeats one. */
+    private List<String[]> options(Long lookupId, Map<Long, List<String[]>> optionCache) {
+        if (lookupId == null || lookupId <= 0) return List.of();
+        return optionCache.computeIfAbsent(lookupId, id -> {
+            try {
+                Map<String, Object> page = lookups._findAllEntry(id, null, Map.of(), true, PageRequest.of(0, MAX_OPTIONS));
+                List<String[]> options = new ArrayList<>();
+                if (page.get("content") instanceof List<?> content) {
+                    for (Object value : content) {
+                        if (!(value instanceof LookupEntry option) || !hasText(option.getCode())) continue;
+                        options.add(new String[]{option.getCode(),
+                                hasText(option.getName()) ? option.getName() : option.getCode()});
+                    }
+                }
+                return options;
+            } catch (Exception error) {
+                return List.of();
+            }
+        });
     }
 
     private boolean sectionAllowed(Section section, Form form, String action, String email) {

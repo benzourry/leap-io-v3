@@ -3,12 +3,14 @@ package com.benzourry.leap.assistant;
 import com.benzourry.leap.model.Entry;
 import com.benzourry.leap.model.Form;
 import com.benzourry.leap.model.Item;
+import com.benzourry.leap.model.LookupEntry;
 import com.benzourry.leap.model.Section;
 import com.benzourry.leap.model.SectionItem;
 import com.benzourry.leap.model.Tab;
 import com.benzourry.leap.repository.EntryRepository;
 import com.benzourry.leap.repository.FormRepository;
 import com.benzourry.leap.service.CognaService;
+import com.benzourry.leap.service.LookupService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
@@ -25,8 +27,9 @@ class UserAssistantFormSchemaTest {
     private final FormRepository forms = mock(FormRepository.class);
     private final EntryRepository entries = mock(EntryRepository.class);
     private final CognaService cogna = mock(CognaService.class);
+    private final LookupService lookups = mock(LookupService.class);
     private final ObjectMapper mapper = new ObjectMapper();
-    private final UserAssistantFormSchema service = new UserAssistantFormSchema(forms, entries, cogna, mapper);
+    private final UserAssistantFormSchema service = new UserAssistantFormSchema(forms, entries, cogna, lookups, mapper);
 
     private Item item(String code) {
         Item item = new Item();
@@ -39,6 +42,13 @@ class UserAssistantFormSchemaTest {
         SectionItem item = new SectionItem();
         item.setCode(code);
         return item;
+    }
+
+    private LookupEntry option(String code, String name) {
+        LookupEntry entry = new LookupEntry();
+        entry.setCode(code);
+        entry.setName(name);
+        return entry;
     }
 
     @Test
@@ -99,6 +109,78 @@ class UserAssistantFormSchemaTest {
         assertFalse(properties.has("total"));
         assertThrows(ResponseStatusException.class,
                 () -> service.schema(10L, "add", null, "user@example.test"));
+    }
+
+    @Test
+    void formFillIncludesPostScriptFieldsThatDatasetWritesExclude() {
+        Form form = new Form();
+        form.setNav("simple");
+        Item name = item("nama_sistem");
+        name.setPost("$.nama_sistem=$.nama_sistem.toUpperCase()");
+        Item purpose = item("fungsi___tujuan");
+        form.setItems(Map.of("nama_sistem", name, "fungsi___tujuan", purpose));
+        Section main = new Section();
+        main.setType("section");
+        main.setItems(Set.of(sectionItem("nama_sistem"), sectionItem("fungsi___tujuan")));
+        form.setSections(List.of(main));
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        when(cogna.getFormatter(10L, true)).thenReturn(Map.of("schema", """
+                {"type":"object","properties":{
+                  "nama_sistem":{"type":"string"},"fungsi___tujuan":{"type":"string"}
+                }}"""));
+
+        var filled = service.schema(10L, "add", null, "user@example.test", true).path("properties");
+        assertTrue(filled.has("nama_sistem"));
+        assertTrue(filled.has("fungsi___tujuan"));
+        assertFalse(service.schema(10L, "add", null, "user@example.test").path("properties").has("nama_sistem"));
+    }
+
+    @Test
+    void formFillOffersLookupCodesForSelects() throws Exception {
+        Form form = new Form();
+        form.setNav("simple");
+        Item status = item("status_projek");
+        status.setType("select");
+        status.setSubType("single");
+        status.setDataSource(77L);
+        Item domains = item("domain_sistem");
+        domains.setType("select");
+        domains.setSubType("multiple");
+        domains.setDataSource(77L);
+        Item missing = item("cawangan");
+        missing.setType("select");
+        missing.setDataSource(99L);
+        Item note = item("catatan");
+        form.setItems(Map.of("status_projek", status, "domain_sistem", domains, "cawangan", missing,
+                "catatan", note));
+        Section main = new Section();
+        main.setType("section");
+        main.setItems(Set.of(sectionItem("status_projek"), sectionItem("domain_sistem"), sectionItem("cawangan"),
+                sectionItem("catatan")));
+        form.setSections(List.of(main));
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        when(cogna.getFormatter(10L, true)).thenReturn(Map.of("schema", """
+                {"type":"object","properties":{
+                  "status_projek":{"type":"object"},"domain_sistem":{"type":"array"},"cawangan":{"type":"object"},
+                  "catatan":{"type":"string"}
+                }}"""));
+        when(lookups._findAllEntry(eq(77L), isNull(), anyMap(), eq(true), any()))
+                .thenReturn(Map.of("content", List.of(option("AKTIF", "Aktif"), option("TUTUP", "Ditutup"))));
+        when(lookups._findAllEntry(eq(99L), isNull(), anyMap(), eq(true), any())).thenReturn(Map.of());
+
+        var properties = service.schema(10L, "add", null, "user@example.test", true).path("properties");
+        var single = properties.path("status_projek");
+        assertEquals("object", single.path("type").asText());
+        assertEquals("AKTIF", single.path("properties").path("code").path("enum").get(0).asText());
+        assertTrue(single.path("description").asText().contains("TUTUP = Ditutup"));
+        assertFalse(single.path("additionalProperties").asBoolean());
+        var multiple = properties.path("domain_sistem");
+        assertEquals("array", multiple.path("type").asText());
+        assertEquals(2, multiple.path("items").path("properties").path("code").path("enum").size());
+        assertFalse(properties.has("cawangan"));
+        var dataset = service.schema(10L, "add", null, "user@example.test").path("properties");
+        assertFalse(dataset.has("status_projek"));
+        assertTrue(dataset.has("catatan"));
     }
 
     @Test
