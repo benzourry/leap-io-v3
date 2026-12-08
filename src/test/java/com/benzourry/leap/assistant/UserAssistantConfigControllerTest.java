@@ -3,6 +3,7 @@ package com.benzourry.leap.assistant;
 import com.benzourry.leap.controller.AppController;
 import com.benzourry.leap.model.App;
 import com.benzourry.leap.model.UserAssistantConfig;
+import com.benzourry.leap.repository.UserAssistantCapabilityRepository;
 import com.benzourry.leap.repository.UserAssistantConfigRepository;
 import com.benzourry.leap.security.UserPrincipal;
 import com.benzourry.leap.service.AppService;
@@ -26,9 +27,11 @@ class UserAssistantConfigControllerTest {
     private final App app = new App();
     private final AssistantCredentialCipher cipher = new AssistantCredentialCipher("dGVzdC1zZWNyZXQ=");
     private final ObjectMapper mapper = new ObjectMapper();
+    private final UserAssistantCapabilityCatalog catalog = new UserAssistantCapabilityCatalog(
+            mock(UserAssistantCapabilityRepository.class), new ObjectMapper());
     private final UserAssistantConfigController controller = new UserAssistantConfigController(
             repository, appService, appController, cipher, new AssistantModelFactory(),
-            mock(AssistantModelListService.class), mapper);
+            mock(AssistantModelListService.class), catalog, mapper);
 
     private UserAssistantConfigController.Settings settings(String url) {
         return new UserAssistantConfigController.Settings(true, "Assistant", "Hello", "", url, "model",
@@ -101,5 +104,72 @@ class UserAssistantConfigControllerTest {
         assertThrows(ResponseStatusException.class, () -> controller.save(1L, principal,
                 new UserAssistantConfigController.SaveRequest(withCredential, "key")));
         verify(repository, never()).save(any());
+    }
+
+    @Test
+    void exposesTheCapabilityCatalog() {
+        allow();
+        var capabilities = controller.catalog(1L, principal);
+        assertTrue(capabilities.size() >= 19);
+        assertTrue(capabilities.stream().anyMatch(capability -> "formSummarize".equals(capability.key())
+                && "Forms".equals(capability.group()) && capability.resourceTypes().contains("form")));
+    }
+
+    @Test
+    void fillsMissingCapabilitiesFromTheCatalog() {
+        allow();
+        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        controller.save(1L, principal,
+                new UserAssistantConfigController.SaveRequest(settings("https://example.com/v1"), "secret-key"));
+        var captor = org.mockito.ArgumentCaptor.forClass(UserAssistantConfig.class);
+        verify(repository).save(captor.capture());
+        var saved = mapper.convertValue(captor.getValue().getConfig(), UserAssistantConfigController.Settings.class);
+        assertTrue(saved.capabilities().keySet().containsAll(catalog.keys()));
+        assertTrue(saved.resources().containsKey("start"));
+    }
+
+    @Test
+    void rejectsUnknownCapabilities() {
+        allow();
+        var original = settings("https://example.com/v1");
+        var capabilities = new java.util.LinkedHashMap<>(original.capabilities());
+        capabilities.put("runArbitraryCode", true);
+        var tampered = new UserAssistantConfigController.Settings(original.enabled(), original.name(),
+                original.greeting(), original.instructions(), original.apiBaseUrl(), original.model(),
+                capabilities, original.resources());
+        assertThrows(ResponseStatusException.class, () -> controller.save(1L, principal,
+                new UserAssistantConfigController.SaveRequest(tampered, "key")));
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void acceptsCapabilitiesAddedToTheCatalog() {
+        var row = new com.benzourry.leap.model.UserAssistantCapability();
+        row.setCapKey("formReview");
+        row.setGroupLabel("Forms");
+        row.setLabel("Review form entries");
+        row.setKind(UserAssistantCapabilityCatalog.KIND_READ);
+        row.setSortOrder(75);
+        row.setResourceTypes(mapper.valueToTree(List.of("form")));
+        row.setRequires(mapper.valueToTree(List.of()));
+        row.setEnabled(true);
+        var repository = mock(UserAssistantCapabilityRepository.class);
+        when(repository.findAllByOrderBySortOrderAsc()).thenReturn(List.of(row));
+        var controller = new UserAssistantConfigController(this.repository, appService, appController, cipher,
+                new AssistantModelFactory(), mock(AssistantModelListService.class),
+                new UserAssistantCapabilityCatalog(repository, mapper), mapper);
+        allow();
+        when(this.repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var original = settings("https://example.com/v1");
+        var withCatalogCapability = new UserAssistantConfigController.Settings(original.enabled(), original.name(),
+                original.greeting(), original.instructions(), original.apiBaseUrl(), original.model(),
+                Map.of("formReview", true), Map.of("form", List.of(10L)));
+        controller.save(1L, principal,
+                new UserAssistantConfigController.SaveRequest(withCatalogCapability, "secret-key"));
+        var captor = org.mockito.ArgumentCaptor.forClass(UserAssistantConfig.class);
+        verify(this.repository).save(captor.capture());
+        var saved = mapper.convertValue(captor.getValue().getConfig(), UserAssistantConfigController.Settings.class);
+        assertEquals(java.util.Set.of("formReview"), saved.capabilities().keySet());
+        assertEquals(java.util.Set.of("form", "start"), saved.resources().keySet());
     }
 }

@@ -8,6 +8,8 @@ import com.benzourry.leap.model.Form;
 import com.benzourry.leap.model.Item;
 import com.benzourry.leap.model.Lookup;
 import com.benzourry.leap.model.LookupEntry;
+import com.benzourry.leap.model.NaviGroup;
+import com.benzourry.leap.model.NaviItem;
 import com.benzourry.leap.model.Screen;
 import com.benzourry.leap.model.User;
 import com.benzourry.leap.model.UserAssistantConfig;
@@ -17,7 +19,9 @@ import com.benzourry.leap.repository.DashboardRepository;
 import com.benzourry.leap.repository.DatasetRepository;
 import com.benzourry.leap.repository.FormRepository;
 import com.benzourry.leap.repository.LookupRepository;
+import com.benzourry.leap.repository.NaviGroupRepository;
 import com.benzourry.leap.repository.ScreenRepository;
+import com.benzourry.leap.repository.UserAssistantCapabilityRepository;
 import com.benzourry.leap.repository.UserAssistantConfigRepository;
 import com.benzourry.leap.repository.UserRepository;
 import com.benzourry.leap.security.UserPrincipal;
@@ -33,6 +37,7 @@ import com.itextpdf.text.pdf.PdfAnnotation;
 import com.itextpdf.text.pdf.PdfWriter;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -66,6 +71,7 @@ class UserAssistantRuntimeControllerTest {
     private final DashboardRepository dashboards = mock(DashboardRepository.class);
     private final ScreenRepository screens = mock(ScreenRepository.class);
     private final LookupRepository lookups = mock(LookupRepository.class);
+    private final NaviGroupRepository naviGroups = mock(NaviGroupRepository.class);
     private final LookupService lookupService = mock(LookupService.class);
     private final EntryService entryService = mock(EntryService.class);
     private final FormService formService = mock(FormService.class);
@@ -73,9 +79,11 @@ class UserAssistantRuntimeControllerTest {
     private final AssistantModelFactory models = mock(AssistantModelFactory.class);
     private final AssistantCredentialCipher cipher = new AssistantCredentialCipher("dGVzdC1zZWNyZXQ=");
     private final ObjectMapper mapper = new ObjectMapper();
+    private final UserAssistantCapabilityCatalog catalog = new UserAssistantCapabilityCatalog(
+            mock(UserAssistantCapabilityRepository.class), new ObjectMapper());
     private final UserAssistantRuntimeController controller = new UserAssistantRuntimeController(
-            configs, apps, users, appUsers, forms, datasets, dashboards, screens, lookups, lookupService,
-            entryService, formService, formSchema, cipher, models, mapper);
+            configs, apps, users, appUsers, forms, datasets, dashboards, screens, lookups, naviGroups,
+            lookupService, entryService, formService, formSchema, cipher, catalog, models, mapper);
     private final UserPrincipal principal = new UserPrincipal(2L, "user@example.test", "", 1L, null, List.of());
     private final User user = new User();
     private final App app = new App();
@@ -121,6 +129,8 @@ class UserAssistantRuntimeControllerTest {
         assertTrue(response.enabled());
         assertEquals("Helper", response.name());
         assertEquals(Map.of("form", List.of(10L), "dataset", List.of(10L)), response.resources());
+        assertTrue(response.resourceCapabilities().get("form").contains("formSummarize"));
+        assertTrue(response.resourceCapabilities().get("start").contains("startRead"));
         assertFalse(response.toString().contains("secret"));
         settings(false, true, List.of(10L));
         var disabled = controller.availability(1L, principal);
@@ -675,6 +685,175 @@ class UserAssistantRuntimeControllerTest {
         when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("Answer")).build());
         assertEquals("Answer", controller.chat(1L, principal, question("form", 10L)).answer());
         verify(model).chat(any(ChatRequest.class));
+    }
+
+    @Test
+    void navigationUsesTheRouteTemplatesStoredInTheCatalog() {
+        var settings = new UserAssistantConfigController.Settings(true, "Helper", "Welcome", "",
+                "https://example.test/v1", "model",
+                Map.of("resourceSearch", true, "resourceNavigate", true),
+                Map.of("form", List.of(10L)));
+        config.setConfig(mapper.valueToTree(settings));
+        Form form = new Form();
+        form.setAppId(1L);
+        form.setTitle("Leave form");
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("""
+                        {"navigation":true,"targetType":"form","targetId":10,
+                         "route":"/form/10/add","searchText":""}
+                        """)).build());
+
+        var plan = controller.searchNavigation(1L, principal,
+                new UserAssistantRuntimeController.NavigationRequest("add a new leave entry"), null);
+
+        assertTrue(plan.navigation());
+        assertEquals(1, plan.matches().size());
+        assertEquals("/form/10/add", plan.matches().get(0).route());
+        assertEquals("Create a new entry", plan.matches().get(0).destination());
+
+        ArgumentCaptor<ChatRequest> request = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(model).chat(request.capture());
+        String candidates = ((SystemMessage) request.getValue().messages().get(0)).text();
+        assertTrue(candidates.contains("\"/form/10/add\""), candidates);
+        assertTrue(candidates.contains("\"/form/10/view\""), candidates);
+        assertFalse(candidates.contains("/run/1/"), candidates);
+    }
+
+    private void navigationResources(Map<String, Boolean> capabilities, Map<String, List<Long>> resources) {
+        config.setConfig(mapper.valueToTree(new UserAssistantConfigController.Settings(true, "Helper", "Welcome", "",
+                "https://example.test/v1", "model", capabilities, resources)));
+        when(models.normalize(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(models.createChatModel(any(), eq("json_object"))).thenReturn(model);
+    }
+
+    private void naviMenuItem(String type, long screenId, String title) {
+        NaviItem item = new NaviItem();
+        item.setType(type);
+        item.setScreenId(screenId);
+        item.setTitle(title);
+        NaviGroup group = new NaviGroup();
+        group.setItems(List.of(item));
+        when(naviGroups.findByAppIdWithItems(1L)).thenReturn(List.of(group));
+    }
+
+    private String capturedNavigationCandidates() {
+        ArgumentCaptor<ChatRequest> request = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(model).chat(request.capture());
+        return ((SystemMessage) request.getValue().messages().get(0)).text();
+    }
+
+    @Test
+    void navigationFollowsTheMenuLabelInsteadOfASimilarDataset() {
+        navigationResources(Map.of("resourceSearch", true, "resourceNavigate", true),
+                Map.of("form", List.of(10L), "dataset", List.of(20L)));
+        Form form = new Form();
+        form.setAppId(1L);
+        form.setTitle("Permohonan");
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        Dataset dataset = new Dataset();
+        dataset.setAppId(1L);
+        dataset.setTitle("test");
+        when(datasets.findById(20L)).thenReturn(Optional.of(dataset));
+        naviMenuItem("form", 10L, "maklumat permohonan");
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("""
+                        {"navigation":true,"targetType":"dataset","targetId":20,
+                         "route":"/dataset/20","searchText":"permohonan"}
+                        """)).build());
+
+        var plan = controller.searchNavigation(1L, principal,
+                new UserAssistantRuntimeController.NavigationRequest("open maklumat permohonan"), null);
+
+        assertTrue(plan.navigation());
+        assertEquals(1, plan.matches().size());
+        assertEquals("form", plan.matches().get(0).type());
+        assertEquals(10L, plan.matches().get(0).id());
+        assertEquals("/form/10/view", plan.matches().get(0).route());
+        String candidates = capturedNavigationCandidates();
+        assertTrue(candidates.contains("\"maklumat permohonan\""), candidates);
+        verifyNoInteractions(entryService);
+    }
+
+    @Test
+    void navigationKeepsOnlyTheResourceTypeTheRequestNames() {
+        navigationResources(Map.of("resourceSearch", true, "resourceNavigate", true),
+                Map.of("form", List.of(10L), "dataset", List.of(20L)));
+        Form form = new Form();
+        form.setAppId(1L);
+        form.setTitle("Leave form");
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        Dataset dataset = new Dataset();
+        dataset.setAppId(1L);
+        dataset.setTitle("Leave");
+        when(datasets.findById(20L)).thenReturn(Optional.of(dataset));
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("""
+                        {"navigation":true,"targetType":"dataset","targetId":20,
+                         "route":"/dataset/20","searchText":""}
+                        """)).build());
+
+        var plan = controller.searchNavigation(1L, principal,
+                new UserAssistantRuntimeController.NavigationRequest("open the leave form"), null);
+
+        assertTrue(plan.navigation());
+        assertTrue(plan.matches().isEmpty());
+        String candidates = capturedNavigationCandidates();
+        assertTrue(candidates.contains("resource type form"), candidates);
+        assertFalse(candidates.contains("/dataset/20"), candidates);
+    }
+
+    @Test
+    void navigationDropsUnopenableResourcesAndStillPlans() {
+        navigationResources(Map.of("resourceSearch", true, "resourceNavigate", true),
+                Map.of("form", List.of(10L, 11L)));
+        Form allowed = new Form();
+        allowed.setAppId(1L);
+        allowed.setTitle("Leave form");
+        when(forms.findById(10L)).thenReturn(Optional.of(allowed));
+        Form restricted = new Form();
+        restricted.setAppId(1L);
+        restricted.setTitle("Secret form");
+        restricted.setAccessList(List.of(99L));
+        restricted.setX(mapper.valueToTree(Map.of("restrictAccess", true)));
+        when(forms.findById(11L)).thenReturn(Optional.of(restricted));
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("""
+                        {"navigation":true,"targetType":"form","targetId":10,
+                         "route":"/form/10/view","searchText":""}
+                        """)).build());
+
+        var plan = controller.searchNavigation(1L, principal,
+                new UserAssistantRuntimeController.NavigationRequest("open the leave form"), null);
+
+        assertEquals(1, plan.matches().size());
+        assertEquals("/form/10/view", plan.matches().get(0).route());
+        String candidates = capturedNavigationCandidates();
+        assertTrue(candidates.contains("/form/10/view"), candidates);
+        assertFalse(candidates.contains("/form/11/view"), candidates);
+    }
+
+    @Test
+    void navigationRejectsARouteThatNoCandidateDeclares() {
+        navigationResources(Map.of("resourceSearch", true, "resourceNavigate", true),
+                Map.of("form", List.of(10L)));
+        Form form = new Form();
+        form.setAppId(1L);
+        form.setTitle("Leave form");
+        when(forms.findById(10L)).thenReturn(Optional.of(form));
+        when(model.chat(any(ChatRequest.class))).thenReturn(ChatResponse.builder()
+                .aiMessage(AiMessage.from("""
+                        {"navigation":true,"targetType":"form","targetId":10,
+                         "route":"/form/10/submit","searchText":""}
+                        """)).build());
+
+        var plan = controller.searchNavigation(1L, principal,
+                new UserAssistantRuntimeController.NavigationRequest("submit the leave form"), null);
+
+        assertTrue(plan.navigation());
+        assertTrue(plan.matches().isEmpty());
     }
 
     @Test

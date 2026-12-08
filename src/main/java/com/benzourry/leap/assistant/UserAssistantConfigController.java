@@ -31,13 +31,6 @@ import java.util.Set;
 @RequestMapping("/api/app/{appId}/user-assistant")
 @PreAuthorize("@authz.isDesigner()")
 public class UserAssistantConfigController {
-    private static final Set<String> CAPABILITIES = Set.of(
-            "formFill", "formSave", "formSubmit", "formSummarize", "datasetList",
-            "datasetAdd", "datasetImport", "datasetEdit", "datasetRemove",
-            "dashboardSummarize", "screenRead",
-            "lookupSave", "lookupImport", "lookupEdit", "lookupRemove",
-            "resourceSearch", "resourceNavigate", "workflowSuggest", "startRead");
-    private static final Set<String> RESOURCES = Set.of("form", "dataset", "dashboard", "screen", "lookup", "start");
 
     public record Settings(boolean enabled, String name, String greeting, String instructions,
                            String apiBaseUrl, String model, Map<String, Boolean> capabilities,
@@ -58,18 +51,20 @@ public class UserAssistantConfigController {
     private final AssistantCredentialCipher cipher;
     private final AssistantModelFactory modelFactory;
     private final AssistantModelListService modelList;
+    private final UserAssistantCapabilityCatalog catalog;
     private final ObjectMapper mapper;
 
     public UserAssistantConfigController(UserAssistantConfigRepository repository, AppService appService,
                                         AppController appController, AssistantCredentialCipher cipher,
                                         AssistantModelFactory modelFactory, AssistantModelListService modelList,
-                                        ObjectMapper mapper) {
+                                        UserAssistantCapabilityCatalog catalog, ObjectMapper mapper) {
         this.repository = repository;
         this.appService = appService;
         this.appController = appController;
         this.cipher = cipher;
         this.modelFactory = modelFactory;
         this.modelList = modelList;
+        this.catalog = catalog;
         this.mapper = mapper;
     }
 
@@ -78,6 +73,14 @@ public class UserAssistantConfigController {
         checkAccess(appId, principal);
         return repository.findById(appId).map(this::response)
                 .orElse(new SettingsResponse(null, false));
+    }
+
+    /** Capabilities the designer can grant, so the client renders whatever the catalog defines. */
+    @GetMapping("/catalog")
+    public List<UserAssistantCapabilityCatalog.Capability> catalog(@PathVariable long appId,
+                                                                  @CurrentUser UserPrincipal principal) {
+        checkAccess(appId, principal);
+        return catalog.list();
     }
 
     @PutMapping
@@ -91,14 +94,10 @@ public class UserAssistantConfigController {
         Settings settings = request.settings();
         java.util.LinkedHashMap<String, Boolean> normalizedCapabilities = new java.util.LinkedHashMap<>();
         if (settings.capabilities() != null) normalizedCapabilities.putAll(settings.capabilities());
-        normalizedCapabilities.putIfAbsent("resourceSearch", false);
-        normalizedCapabilities.putIfAbsent("resourceNavigate", false);
-        normalizedCapabilities.putIfAbsent("workflowSuggest", false);
-        normalizedCapabilities.putIfAbsent("startRead", false);
-        normalizedCapabilities.putIfAbsent("datasetEdit", false);
-        normalizedCapabilities.putIfAbsent("datasetRemove", false);
+        catalog.list().forEach(capability -> normalizedCapabilities.putIfAbsent(capability.key(), false));
         java.util.LinkedHashMap<String, java.util.List<Long>> normalizedResources = new java.util.LinkedHashMap<>();
         if (settings.resources() != null) normalizedResources.putAll(settings.resources());
+        catalog.resourceKeys().forEach(type -> normalizedResources.putIfAbsent(type, java.util.List.of()));
         normalizedResources.putIfAbsent("start", java.util.List.of(appId));
         settings = new Settings(settings.enabled(), settings.name(), settings.greeting(), settings.instructions(),
                 settings.apiBaseUrl(), settings.model(), normalizedCapabilities, normalizedResources,
@@ -162,9 +161,9 @@ public class UserAssistantConfigController {
                 || settings.apiBaseUrl() == null || settings.model() == null) {
             throw badRequest("Check the assistant name, greeting and instructions.");
         }
-        if (settings.capabilities() == null || !settings.capabilities().keySet().equals(CAPABILITIES)
+        if (settings.capabilities() == null || !catalog.keys().containsAll(settings.capabilities().keySet())
                 || settings.capabilities().values().stream().anyMatch(Objects::isNull) || settings.resources() == null
-                || !settings.resources().keySet().equals(RESOURCES)) {
+                || !catalog.resourceKeys().containsAll(settings.resources().keySet())) {
             throw badRequest("Invalid assistant capability or resource scopes.");
         }
         for (List<Long> ids : settings.resources().values()) {

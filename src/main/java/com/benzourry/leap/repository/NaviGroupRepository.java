@@ -25,6 +25,12 @@ public interface NaviGroupRepository extends JpaRepository<NaviGroup, Long> {
             " order by g.sortOrder ASC")
     List<NaviGroup> findByAppId(@Param("appId") Long appId);
 
+    /** Navigation items loaded eagerly, so callers outside a transaction can read the menu labels. */
+    @Query("select g from NaviGroup g " +
+            " left join fetch g.items " +
+            " where g.app.id=:appId")
+    List<NaviGroup> findByAppIdWithItems(@Param("appId") Long appId);
+
     @Query("select count(s.id) from NaviGroup s where s.app.id = :appId")
     long countByAppId(@Param("appId") long appId);
 

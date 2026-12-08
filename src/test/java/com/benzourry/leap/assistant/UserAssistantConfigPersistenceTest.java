@@ -1,7 +1,9 @@
 package com.benzourry.leap.assistant;
 
 import com.benzourry.leap.model.App;
+import com.benzourry.leap.model.UserAssistantCapability;
 import com.benzourry.leap.model.UserAssistantConfig;
+import com.benzourry.leap.repository.UserAssistantCapabilityRepository;
 import com.benzourry.leap.repository.UserAssistantConfigRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
@@ -33,6 +35,7 @@ class UserAssistantConfigPersistenceTest {
 
     @Autowired private EntityManager entityManager;
     @Autowired private UserAssistantConfigRepository repository;
+    @Autowired private UserAssistantCapabilityRepository capabilityRepository;
 
     @Test
     void createsAndUpdatesConfigurationUsingAppId() throws Exception {
@@ -62,5 +65,78 @@ class UserAssistantConfigPersistenceTest {
         repository.saveAndFlush(loaded);
         entityManager.clear();
         assertFalse(repository.findById(appId).orElseThrow().getConfig().get("enabled").asBoolean());
+    }
+
+    @Test
+    void roundTripsDeclaredNavigationRoutes() throws Exception {
+        entityManager.createNativeQuery("""
+                create table if not exists user_assistant_capability (
+                    cap_key varchar(64) primary key,
+                    grp varchar(64),
+                    label varchar(200),
+                    kind varchar(32),
+                    sort_order int,
+                    resource_types json,
+                    requires_caps json,
+                    routes json,
+                    enabled boolean
+                )
+                """).executeUpdate();
+
+        ObjectMapper mapper = new ObjectMapper();
+        UserAssistantCapability capability = new UserAssistantCapability();
+        capability.setCapKey("resourceCreate");
+        capability.setKind("NAVIGATE");
+        capability.setResourceTypes(mapper.readTree("[\"form\"]"));
+        capability.setRequires(mapper.readTree("[]"));
+        capability.setRoutes(mapper.readTree("""
+                [{"resourceType":"form","label":"Create a new entry",
+                  "template":"/form/{id}/add"}]
+                """));
+        capability.setEnabled(true);
+        capabilityRepository.saveAndFlush(capability);
+        entityManager.clear();
+
+        UserAssistantCapability loaded = capabilityRepository.findById("resourceCreate").orElseThrow();
+        assertEquals("form", loaded.getRoutes().get(0).get("resourceType").asText());
+        assertEquals("Create a new entry", loaded.getRoutes().get(0).get("label").asText());
+        assertEquals("/form/{id}/add", loaded.getRoutes().get(0).get("template").asText());
+    }
+
+    @Test
+    void seedRepairsTemplatesThatStillCarryARuntimePrefix() throws Exception {
+        entityManager.createNativeQuery("""
+                create table if not exists user_assistant_capability (
+                    cap_key varchar(64) primary key,
+                    grp varchar(64),
+                    label varchar(200),
+                    kind varchar(32),
+                    sort_order int,
+                    resource_types json,
+                    requires_caps json,
+                    routes json,
+                    enabled boolean
+                )
+                """).executeUpdate();
+
+        ObjectMapper mapper = new ObjectMapper();
+        entityManager.createNativeQuery("delete from user_assistant_capability where cap_key = 'resourceNavigate'")
+                .executeUpdate();
+        entityManager.createNativeQuery("""
+                insert into user_assistant_capability
+                    (cap_key, grp, label, kind, sort_order, resource_types, requires_caps, routes, enabled)
+                values ('resourceNavigate', 'Navigation', 'Navigate to resources and records',
+                    'NAVIGATE', 20, '["lookup"]', '[]',
+                    '[{"resourceType":"lookup","label":"Open lookup",
+                       "template":"$baseUrl$/run/{appId}/lookup/{id}"}]', true)
+                """).executeUpdate();
+
+        new UserAssistantCapabilityCatalog(capabilityRepository, mapper).seed();
+        capabilityRepository.flush();
+        entityManager.clear();
+
+        UserAssistantCapability repaired = capabilityRepository.findById("resourceNavigate").orElseThrow();
+        assertEquals("/lookup/{id}", repaired.getRoutes().get(0).get("template").asText());
+        assertTrue(capabilityRepository.existsByCapKey("resourceCreate"));
     }
 }
