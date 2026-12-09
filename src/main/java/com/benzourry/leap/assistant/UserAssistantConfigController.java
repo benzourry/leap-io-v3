@@ -60,20 +60,18 @@ public class UserAssistantConfigController {
     private final AppController appController;
     private final AssistantCredentialCipher cipher;
     private final AssistantModelFactory modelFactory;
-    private final AssistantModelListService modelList;
     private final UserAssistantCapabilityCatalog catalog;
     private final ObjectMapper mapper;
 
     public UserAssistantConfigController(UserAssistantConfigRepository repository, AppService appService,
                                         AppController appController, AssistantCredentialCipher cipher,
-                                        AssistantModelFactory modelFactory, AssistantModelListService modelList,
+                                        AssistantModelFactory modelFactory,
                                         UserAssistantCapabilityCatalog catalog, ObjectMapper mapper) {
         this.repository = repository;
         this.appService = appService;
         this.appController = appController;
         this.cipher = cipher;
         this.modelFactory = modelFactory;
-        this.modelList = modelList;
         this.catalog = catalog;
         this.mapper = mapper;
     }
@@ -150,7 +148,8 @@ public class UserAssistantConfigController {
             key = cipher.decrypt(config.getEncryptedApiKey());
         }
         validateKey(key);
-        return modelList.list(modelFactory.normalize(new AssistantDtos.ModelSettings(request.apiBaseUrl(), "model", key)));
+        return modelFactory.listModels(modelFactory.normalize(
+                new AssistantDtos.ModelSettings(request.apiBaseUrl(), "model", key)));
     }
 
     private App checkAccess(long appId, UserPrincipal principal) {

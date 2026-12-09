@@ -1,18 +1,25 @@
 package com.benzourry.leap.assistant;
 
+import com.benzourry.leap.security.CurrentUser;
+import com.benzourry.leap.security.UserPrincipal;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.NativeWebRequest;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
+import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.io.ByteArrayOutputStream;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,8 +31,10 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -37,16 +46,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AssistantControllerTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
+    private final UserPrincipal principal = new UserPrincipal(2L, "creator@example.com", "", 1L, null, List.of());
 
     private AssistantService service;
+    private AssistantProfileService profileService;
     private AssistantController controller;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         service = mock(AssistantService.class);
-        controller = new AssistantController(service, mock(AssistantProfileService.class));
-        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        profileService = mock(AssistantProfileService.class);
+        controller = new AssistantController(service, profileService);
+        mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setCustomArgumentResolvers(new CurrentUserResolver(principal))
+                .build();
     }
 
     @Test
@@ -144,8 +158,90 @@ class AssistantControllerTest {
         assertTrue(unavailable.getBody().contains("switched off"));
     }
 
+    @Test
+    void profileEndpointsStayUnderTheAssistantControllerRoutes() throws Exception {
+        when(profileService.list("creator@example.com")).thenReturn(List.of(profileResponse(true)));
+        when(profileService.listModels(eq("creator@example.com"), any())).thenReturn(List.of("model-a"));
+        when(profileService.create(any(), any())).thenReturn(profileResponse(true));
+        when(profileService.update(any(), anyLong(), any())).thenReturn(profileResponse(false));
+        when(profileService.select("creator@example.com", 12L)).thenReturn(profileResponse(true));
+
+        mvc.perform(get("/api/assistant/profiles"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(12));
+        mvc.perform(post("/api/assistant/profiles/models")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"apiBaseUrl\":\"https://api.openai.com/v1\",\"apiKey\":\"test-key\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0]").value("model-a"));
+        mvc.perform(post("/api/assistant/profiles")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(profileBody()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("OpenAI"));
+        mvc.perform(put("/api/assistant/profiles/12")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(profileBody()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selected").value(false));
+        mvc.perform(put("/api/assistant/profiles/12/select"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selected").value(true));
+        mvc.perform(delete("/api/assistant/profiles/12"))
+                .andExpect(status().isOk());
+
+        verify(profileService).update(eq("creator@example.com"), eq(12L), any());
+        verify(profileService).delete("creator@example.com", 12L);
+    }
+
+    @Test
+    void profileValidationErrorsReuseTheAssistantProblemHandler() throws Exception {
+        doThrow(new IllegalArgumentException("Assistant name is required and must be 100 characters or fewer."))
+                .when(profileService).create(any(), any());
+
+        mvc.perform(post("/api/assistant/profiles")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(profileBody()))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Assistant name is required and must be 100 characters or fewer."));
+    }
+
+    private static String profileBody() {
+        return """
+                {
+                  "name": "OpenAI",
+                  "apiBaseUrl": "https://api.openai.com/v1",
+                  "model": "gpt-4o-mini",
+                  "apiKey": "test-key",
+                  "additionalInstructions": "",
+                  "maxActions": 12
+                }
+                """;
+    }
+
+    private static AssistantDtos.ProfileResponse profileResponse(boolean selected) {
+        return new AssistantDtos.ProfileResponse(12L, "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini",
+                "", 12, selected, true);
+    }
+
     private AssistantDtos.PlanRequest request() {
         return new AssistantDtos.PlanRequest("make a leave form", null, mapper.createObjectNode(),
                 new AssistantDtos.ModelSettings("https://api.example.com/v1", "test-model", "test-key"));
+    }
+
+    /** Stands in for the security filter that fills {@code @AuthenticationPrincipal} in the app. */
+    private record CurrentUserResolver(UserPrincipal principal) implements HandlerMethodArgumentResolver {
+
+        @Override
+        public boolean supportsParameter(MethodParameter parameter) {
+            return parameter.hasParameterAnnotation(CurrentUser.class);
+        }
+
+        @Override
+        public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer container,
+                                      NativeWebRequest request,
+                                      org.springframework.web.bind.support.WebDataBinderFactory binderFactory) {
+            return principal;
+        }
     }
 }

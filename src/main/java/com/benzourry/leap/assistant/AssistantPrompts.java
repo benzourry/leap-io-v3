@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Prompt construction for the app-builder assistant.
@@ -405,12 +406,9 @@ final class AssistantPrompts {
         sb.append(describe(app, 2000));
 
         JsonNode appEntities = entities;
-        if (entities != null && entities.isObject()
-                && ((selectedDatasetId != null && selectedDatasetId.canConvertToLong())
-                || (selectedScreenId != null && selectedScreenId.canConvertToLong())
-                || (selectedLookupId != null && selectedLookupId.canConvertToLong())
-                || (selectedLambdaId != null && selectedLambdaId.canConvertToLong())
-                || (selectedEmailTemplateId != null && selectedEmailTemplateId.canConvertToLong()))) {
+        boolean hasSelectedEntity = Stream.of(selectedDatasetId, selectedScreenId, selectedLookupId,
+                selectedLambdaId, selectedEmailTemplateId).anyMatch(AssistantPrompts::isId);
+        if (hasSelectedEntity && entities != null && entities.isObject()) {
             ObjectNode filteredEntities = (ObjectNode) entities.deepCopy();
             omitSelectedEntity(filteredEntities, "datasets", selectedDatasetId);
             omitSelectedEntity(filteredEntities, "screens", selectedScreenId);
@@ -429,52 +427,29 @@ final class AssistantPrompts {
             sb.append("The creator selected existing form id ").append(selectedFormId.asLong())
                     .append(". Its detailed sections and fields are included in APP CONTEXT.\n");
         }
-        if (selectedDatasetId != null && selectedDatasetId.canConvertToLong()) {
-            sb.append("\n## SELECTED DATASET\n");
-            sb.append("The creator currently has dataset id ").append(selectedDatasetId.asLong())
-                    .append(" open. Use this dataset for requests about the currently open dataset, "
-                            + "unless the creator explicitly names another dataset.\n");
-            sb.append(selectedDataset == null
-                    ? "(selected dataset details are unavailable)\n"
-                    : describe(selectedDataset, props.getMaxContextChars()) + '\n');
-        }
-        if (selectedScreenId != null && selectedScreenId.canConvertToLong()) {
-            sb.append("\n## SELECTED SCREEN\n");
-            sb.append("The creator currently has screen id ").append(selectedScreenId.asLong())
-                    .append(" open. For requests to change this screen, use update_screen with "
-                            + "payload.screenRef set to this id and payload.content containing the "
-                            + "complete resulting template. Put screen initialization JavaScript in "
-                            + "payload.f, not in content; the editable fields are data.content and "
-                            + "data.f. Omit either field to preserve it.\n");
-            sb.append(selectedScreen == null
-                    ? "(selected screen details are unavailable)\n"
-                    : describe(selectedScreen, props.getMaxContextChars()) + '\n');
-        }
-        if (selectedLookupId != null && selectedLookupId.canConvertToLong()) {
-            sb.append("\n## SELECTED LOOKUP\n");
-            sb.append("The creator currently has lookup id ").append(selectedLookupId.asLong())
-                    .append(" open. Use this lookup for requests about the currently open lookup. "
-                            + "Its full configuration and up to 100 entries are included below.\n");
-            sb.append(selectedLookup == null
-                    ? "(selected lookup details are unavailable)\n"
-                    : describe(selectedLookup, props.getMaxContextChars()) + '\n');
-        }
-        if (selectedLambdaId != null && selectedLambdaId.canConvertToLong()) {
-            sb.append("\n## SELECTED LAMBDA\n");
-            sb.append("The creator currently has Lambda id ").append(selectedLambdaId.asLong())
-                    .append(" open. Use update_lambda for source or setting changes; source is data.f.\n");
-            sb.append(selectedLambda == null
-                    ? "(selected Lambda details are unavailable)\n"
-                    : describe(selectedLambda, props.getMaxContextChars()) + '\n');
-        }
-        if (selectedEmailTemplateId != null && selectedEmailTemplateId.canConvertToLong()) {
-            sb.append("\n## SELECTED EMAIL TEMPLATE\n");
-            sb.append("The creator currently has email template id ")
-                    .append(selectedEmailTemplateId.asLong()).append(" open.\n");
-            sb.append(selectedEmailTemplate == null
-                    ? "(selected email template details are unavailable)\n"
-                    : describe(selectedEmailTemplate, props.getMaxContextChars()) + '\n');
-        }
+        appendSelectedEntitySection(sb, props, "SELECTED DATASET", selectedDatasetId, selectedDataset,
+                "selected dataset",
+                "The creator currently has dataset id %d open. Use this dataset for requests about the "
+                        + "currently open dataset, unless the creator explicitly names another dataset.\n");
+        appendSelectedEntitySection(sb, props, "SELECTED SCREEN", selectedScreenId, selectedScreen,
+                "selected screen",
+                "The creator currently has screen id %d open. For requests to change this screen, use "
+                        + "update_screen with payload.screenRef set to this id and payload.content containing the "
+                        + "complete resulting template. Put screen initialization JavaScript in payload.f, not in "
+                        + "content; the editable fields are data.content and data.f. Omit either field to "
+                        + "preserve it.\n");
+        appendSelectedEntitySection(sb, props, "SELECTED LOOKUP", selectedLookupId, selectedLookup,
+                "selected lookup",
+                "The creator currently has lookup id %d open. Use this lookup for requests about the "
+                        + "currently open lookup. Its full configuration and up to 100 entries are included "
+                        + "below.\n");
+        appendSelectedEntitySection(sb, props, "SELECTED LAMBDA", selectedLambdaId, selectedLambda,
+                "selected Lambda",
+                "The creator currently has Lambda id %d open. Use update_lambda for source or setting "
+                        + "changes; source is data.f.\n");
+        appendSelectedEntitySection(sb, props, "SELECTED EMAIL TEMPLATE", selectedEmailTemplateId,
+                selectedEmailTemplate, "selected email template",
+                "The creator currently has email template id %d open.\n");
 
         sb.append("\n## CLIENT CAPABILITIES (the only valid values in this build)\n");
         sb.append(describe(knowledge, props.getMaxContextChars()));
@@ -502,6 +477,28 @@ final class AssistantPrompts {
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * Appends the "## SELECTED X" section for one open entity, skipping it entirely when the client
+     * did not send a usable id. {@code instruction} holds the wording for the id and takes it as
+     * {@code %d}.
+     */
+    private static void appendSelectedEntitySection(StringBuilder sb, AssistantProperties props,
+                                                    String heading, JsonNode id, JsonNode entity,
+                                                    String label, String instruction) {
+        if (!isId(id)) {
+            return;
+        }
+        sb.append("\n## ").append(heading).append('\n');
+        sb.append(String.format(instruction, id.asLong()));
+        sb.append(entity == null
+                ? "(" + label + " details are unavailable)\n"
+                : describe(entity, props.getMaxContextChars()) + '\n');
+    }
+
+    private static boolean isId(JsonNode id) {
+        return id != null && id.canConvertToLong();
     }
 
     private static JsonNode selectedEntity(JsonNode entities, String collection, JsonNode id) {

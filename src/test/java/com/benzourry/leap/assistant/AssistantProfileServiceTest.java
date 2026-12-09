@@ -1,6 +1,7 @@
 package com.benzourry.leap.assistant;
 
 import com.benzourry.leap.model.AssistantProfile;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.benzourry.leap.repository.AssistantProfileRepository;
 import org.springframework.web.server.ResponseStatusException;
 import org.junit.jupiter.api.Test;
@@ -19,11 +20,13 @@ import static org.mockito.Mockito.when;
 
 class AssistantProfileServiceTest {
 
+    private final AssistantModelFactory modelFactory = new AssistantModelFactory(new ObjectMapper());
+
     @Test
     void storesEncryptedKeyAndReturnsOnlyConfiguredStatus() {
         AssistantProfileRepository repository = mock(AssistantProfileRepository.class);
         AssistantCredentialCipher cipher = new AssistantCredentialCipher("dGVzdC1zZWNyZXQ=");
-        AssistantProfileService service = new AssistantProfileService(repository, cipher, new AssistantModelFactory());
+        AssistantProfileService service = new AssistantProfileService(repository, cipher, modelFactory);
         when(repository.findByUserEmailOrderByIdAsc("creator@example.com")).thenReturn(List.of());
         when(repository.save(any(AssistantProfile.class))).thenAnswer(invocation -> {
             AssistantProfile profile = invocation.getArgument(0);
@@ -46,10 +49,29 @@ class AssistantProfileServiceTest {
     }
 
     @Test
+    void selectingAProfileSwitchesTheSelectedFlagOnEveryProfileInOneBatch() {
+        AssistantProfileRepository repository = mock(AssistantProfileRepository.class);
+        AssistantProfileService service = new AssistantProfileService(repository,
+                new AssistantCredentialCipher("dGVzdC1zZWNyZXQ="), modelFactory);
+        AssistantProfile first = profile(1L, true);
+        AssistantProfile second = profile(2L, false);
+        when(repository.findByIdAndUserEmail(2L, "creator@example.com")).thenReturn(java.util.Optional.of(second));
+        when(repository.findByUserEmailOrderByIdAsc("creator@example.com")).thenReturn(List.of(first, second));
+
+        AssistantDtos.ProfileResponse response = service.select("creator@example.com", 2L);
+
+        assertEquals(Long.valueOf(2L), response.id());
+        assertFalse(first.isSelected());
+        assertTrue(second.isSelected());
+        verify(repository).saveAll(List.of(first, second));
+        verify(repository, org.mockito.Mockito.never()).save(any(AssistantProfile.class));
+    }
+
+    @Test
     void onlyResolvesProfilesOwnedByTheAuthenticatedEmail() {
         AssistantProfileRepository repository = mock(AssistantProfileRepository.class);
         AssistantProfileService service = new AssistantProfileService(repository,
-                new AssistantCredentialCipher("dGVzdC1zZWNyZXQ="), new AssistantModelFactory());
+                new AssistantCredentialCipher("dGVzdC1zZWNyZXQ="), modelFactory);
         when(repository.findByIdAndUserEmail(12L, "other@example.com")).thenReturn(java.util.Optional.empty());
         AssistantDtos.PlanRequest request = new AssistantDtos.PlanRequest(
                 "make a form", null, null, null, 12L, null, null);
@@ -64,7 +86,7 @@ class AssistantProfileServiceTest {
     void modelLookupUsesSavedKeyOnlyForTheOwnedProfileAndSameUrl() {
         AssistantProfileRepository repository = mock(AssistantProfileRepository.class);
         AssistantCredentialCipher cipher = new AssistantCredentialCipher("dGVzdC1zZWNyZXQ=");
-        AssistantProfileService service = new AssistantProfileService(repository, cipher, new AssistantModelFactory());
+        AssistantProfileService service = new AssistantProfileService(repository, cipher, modelFactory);
         AssistantProfile profile = new AssistantProfile();
         profile.setApiBaseUrl("https://api.openai.com/v1");
         profile.setEncryptedApiKey(cipher.encrypt("saved-key"));
@@ -84,7 +106,7 @@ class AssistantProfileServiceTest {
     @Test
     void modelLookupAllowsAnEnteredKeyForANewProvider() {
         AssistantProfileService service = new AssistantProfileService(mock(AssistantProfileRepository.class),
-                new AssistantCredentialCipher("dGVzdC1zZWNyZXQ="), new AssistantModelFactory());
+                new AssistantCredentialCipher("dGVzdC1zZWNyZXQ="), modelFactory);
         AssistantDtos.ModelSettings settings = service.modelLookupSettings("creator@example.com",
                 new AssistantDtos.ProfileModelsRequest("https://other.example/v1", "new-key", 12L));
         assertEquals("new-key", settings.apiKey());
@@ -93,5 +115,17 @@ class AssistantProfileServiceTest {
                 "creator@example.com", new AssistantDtos.ProfileModelsRequest(
                         "https://other.example/v1", "secret\ninvalid", null)));
         assertFalse(error.getMessage().contains("secret"));
+    }
+    private static AssistantProfile profile(long id, boolean selected) {
+        AssistantProfile profile = new AssistantProfile();
+        profile.setId(id);
+        profile.setUserEmail("creator@example.com");
+        profile.setName("Assistant " + id);
+        profile.setApiBaseUrl("https://api.openai.com/v1");
+        profile.setModel("gpt-4o-mini");
+        profile.setAdditionalInstructions("");
+        profile.setMaxActions(12);
+        profile.setSelected(selected);
+        return profile;
     }
 }

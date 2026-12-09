@@ -30,8 +30,7 @@ class UserAssistantConfigControllerTest {
     private final UserAssistantCapabilityCatalog catalog = new UserAssistantCapabilityCatalog(
             mock(UserAssistantCapabilityRepository.class), new ObjectMapper());
     private final UserAssistantConfigController controller = new UserAssistantConfigController(
-            repository, appService, appController, cipher, new AssistantModelFactory(),
-            mock(AssistantModelListService.class), catalog, mapper);
+            repository, appService, appController, cipher, new AssistantModelFactory(mapper), catalog, mapper);
 
     private UserAssistantConfigController.Settings settings(String url) {
         return new UserAssistantConfigController.Settings(true, "Assistant", "Hello", "", url, "model",
@@ -194,7 +193,7 @@ class UserAssistantConfigControllerTest {
         var repository = mock(UserAssistantCapabilityRepository.class);
         when(repository.findAllByOrderBySortOrderAsc()).thenReturn(List.of(row));
         var controller = new UserAssistantConfigController(this.repository, appService, appController, cipher,
-                new AssistantModelFactory(), mock(AssistantModelListService.class),
+                new AssistantModelFactory(mapper),
                 new UserAssistantCapabilityCatalog(repository, mapper), mapper);
         allow();
         when(this.repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));

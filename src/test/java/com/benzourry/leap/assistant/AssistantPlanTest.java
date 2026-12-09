@@ -186,6 +186,27 @@ class AssistantPlanTest {
     }
 
     @Test
+    void dropsLambdaBindingsWithoutANameOrType() throws Exception {
+        ObjectNode out = sanitize("""
+                {"actions": [
+                  {"id": "lambda", "kind": "create_lambda",
+                   "payload": {"name": "Notify", "source": "print('ok');"}},
+                  {"id": "binding_without_name", "kind": "add_lambda_binding",
+                   "payload": {"lambdaRef": "$lambda",
+                               "binding": {"type": "dataset", "sourceRef": 50}}},
+                  {"id": "binding_without_type", "kind": "add_lambda_binding",
+                   "payload": {"lambdaRef": "$lambda",
+                               "binding": {"name": "Requests", "sourceRef": 50}}}
+                ]}
+                """, false, 60);
+
+        assertEquals(1, out.path("actions").size());
+        assertEquals("create_lambda", out.path("actions").get(0).path("kind").asText());
+        assertEquals("The assistant could not prepare some of the requested steps. Ask it to revise the plan.",
+                out.path("warnings").get(0).asText());
+    }
+
+    @Test
     void acceptsLookupAndLookupEntryActions() throws Exception {
         ObjectNode out = sanitize("""
                 {"actions": [
@@ -320,7 +341,7 @@ class AssistantPlanTest {
     @Test
     void readsBareFencedAndEmbeddedJson() {
         // Pass null for KeyValueRepository because this method does not invoke the DB layer
-        AssistantService service = new AssistantService(new AssistantProperties(), new AssistantModelFactory(), mapper, null);
+        AssistantService service = new AssistantService(new AssistantProperties(), new AssistantModelFactory(new com.fasterxml.jackson.databind.ObjectMapper()), mapper, null);
 
         JsonNode bare = service.parseJsonObject("{\"actions\": []}");
         assertNotNull(bare);

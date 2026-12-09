@@ -8,10 +8,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Validates whatever the model produced before it reaches the browser.
@@ -23,63 +25,67 @@ import java.util.regex.Pattern;
  */
 final class AssistantPlanSanitizer {
 
-    static final Set<String> KINDS = Set.of(
-            "create_form",
-            "create_tab",
-            "update_tab",
-            "remove_tab",
-            "assign_section_to_tab",
-            "update_form",
-            "add_section",
-            "update_section",
-            "add_section_item",
-            "update_item",
-            "remove_item",
-            "remove_section",
-            "create_tier",
-            "update_tier",
-            "remove_tier",
-            "add_tier_action",
-            "update_tier_action",
-            "remove_tier_action",
-            "create_dataset",
-            "add_dataset_item",
-            "update_dataset_item",
-            "remove_dataset_item",
-            "add_dataset_action",
-            "update_dataset_action",
-            "remove_dataset_action",
-            "add_dataset_filter",
-            "update_dataset_filter",
-            "remove_dataset_filter",
-            "create_lookup",
-            "update_lookup",
-            "add_lookup_entry",
-            "update_lookup_entry",
-            "delete_lookup_entry",
-            "create_dashboard",
-            "add_chart",
-            "create_screen",
-            "add_screen_action",
-            "update_screen_action",
-            "remove_screen_action",
-            "update_screen",
-            "remove_screen",
-            "create_krypta_contract",
-            "create_lambda",
-            "update_lambda",
-            "remove_lambda",
-            "add_lambda_binding",
-            "remove_lambda_binding",
-            "create_email_template",
-            "update_email_template",
-            "remove_email_template",
-            "create_navi_group",
-            "update_navi_group",
-            "remove_navi_group",
-            "add_navi_item",
-            "update_navi_item",
-            "remove_navi_item");
+    /** The action kinds the client can execute, each with the payload keys it cannot run without. */
+    private static final Map<String, List<String>> REQUIRED_FIELDS = Map.ofEntries(
+            Map.entry("create_form", List.of("title")),
+            Map.entry("create_tab", List.of("formRef", "title")),
+            Map.entry("update_tab", List.of("formRef", "tabRef")),
+            Map.entry("remove_tab", List.of("formRef", "tabRef")),
+            Map.entry("assign_section_to_tab", List.of("formRef", "sectionRef", "tabRef")),
+            Map.entry("update_form", List.of("formRef")),
+            Map.entry("add_section", List.of("formRef", "title")),
+            Map.entry("update_section", List.of("formRef", "sectionRef")),
+            Map.entry("add_section_item", List.of("formRef", "sectionRef", "label")),
+            Map.entry("update_item", List.of("formRef", "itemRef")),
+            Map.entry("remove_item", List.of("formRef", "itemRef")),
+            Map.entry("remove_section", List.of("formRef", "sectionRef")),
+            Map.entry("create_tier", List.of("formRef", "name")),
+            Map.entry("update_tier", List.of("formRef", "tierRef")),
+            Map.entry("remove_tier", List.of("formRef", "tierRef")),
+            Map.entry("add_tier_action", List.of("formRef", "tierRef", "label", "action")),
+            Map.entry("update_tier_action", List.of("formRef", "tierRef", "actionRef")),
+            Map.entry("remove_tier_action", List.of("formRef", "tierRef", "actionRef")),
+            Map.entry("create_dataset", List.of("title")),
+            Map.entry("add_dataset_item", List.of("datasetRef", "label")),
+            Map.entry("update_dataset_item", List.of("datasetRef", "itemRef")),
+            Map.entry("remove_dataset_item", List.of("datasetRef", "itemRef")),
+            Map.entry("add_dataset_action", List.of("datasetRef", "label", "action")),
+            Map.entry("update_dataset_action", List.of("datasetRef", "actionRef")),
+            Map.entry("remove_dataset_action", List.of("datasetRef", "actionRef")),
+            Map.entry("add_dataset_filter",
+                    List.of("datasetRef", "label", "code", "formIdRef", "root", "prefix", "type")),
+            Map.entry("update_dataset_filter", List.of("datasetRef", "filterRef")),
+            Map.entry("remove_dataset_filter", List.of("datasetRef", "filterRef")),
+            Map.entry("create_lookup", List.of("name")),
+            Map.entry("update_lookup", List.of("lookupRef")),
+            Map.entry("add_lookup_entry", List.of("lookupRef", "code", "name")),
+            Map.entry("update_lookup_entry", List.of("lookupRef", "entryRef")),
+            Map.entry("delete_lookup_entry", List.of("lookupRef", "entryRef")),
+            Map.entry("create_dashboard", List.of("title")),
+            Map.entry("add_chart", List.of("dashboardRef", "title", "type")),
+            Map.entry("create_screen", List.of("title")),
+            Map.entry("add_screen_action", List.of("screenRef", "label", "nextType")),
+            Map.entry("update_screen_action", List.of("screenRef", "actionRef")),
+            Map.entry("remove_screen_action", List.of("screenRef", "actionRef")),
+            Map.entry("update_screen", List.of("screenRef")),
+            Map.entry("remove_screen", List.of("screenRef")),
+            Map.entry("create_krypta_contract", List.of("name", "source")),
+            Map.entry("create_lambda", List.of("name", "source")),
+            Map.entry("update_lambda", List.of("lambdaRef")),
+            Map.entry("remove_lambda", List.of("lambdaRef")),
+            Map.entry("add_lambda_binding", List.of("lambdaRef", "binding")),
+            Map.entry("remove_lambda_binding", List.of("lambdaRef", "bindingRef")),
+            Map.entry("create_email_template", List.of("name", "subject", "content")),
+            Map.entry("update_email_template", List.of("emailTemplateRef")),
+            Map.entry("remove_email_template", List.of("emailTemplateRef")),
+            Map.entry("create_navi_group", List.of("title")),
+            Map.entry("update_navi_group", List.of("groupRef")),
+            Map.entry("remove_navi_group", List.of("groupRef")),
+            Map.entry("add_navi_item", List.of("groupRef", "title", "type")),
+            Map.entry("update_navi_item", List.of("itemRef")),
+            Map.entry("remove_navi_item", List.of("itemRef")));
+
+    static final Set<String> KINDS = REQUIRED_FIELDS.keySet();
 
     private static final Set<String> DESTRUCTIVE = Set.of(
             "remove_tab", "remove_item", "remove_section", "remove_tier", "remove_dataset_item",
@@ -113,8 +119,6 @@ final class AssistantPlanSanitizer {
         ObjectNode out = mapper.createObjectNode();
         out.put("planId", UUID.randomUUID().toString());
 
-        System.out.println("Sanitizing plan: " + (plan == null ? "null" : plan.toString()));
-
         String message = text(plan == null ? null : plan.get("message"));
 
         ArrayNode actions = out.putArray("actions");
@@ -146,18 +150,14 @@ final class AssistantPlanSanitizer {
                 ObjectNode action = actions.addObject();
                 action.put("id", id);
                 action.put("kind", kind);
-                String title = text(raw.get("title"));
-                if (title.isBlank()) {
-                    // The review list is driven by this label, so fall back to what the step creates.
-                    title = text(raw.path("payload").get("title"));
-                }
-                if (title.isBlank()) {
-                    title = text(raw.path("payload").get("label"));
-                }
-                if (title.isBlank()) {
-                    title = text(raw.path("payload").get("name"));
-                }
-                action.put("title", title.isBlank() ? humanise(id) : title);
+                // The review list is driven by this label: prefer the action's own title, then the
+                // name of whatever it creates, and finally a readable form of the step id.
+                action.put("title", Stream.of(raw.get("title"), raw.path("payload").get("title"),
+                                raw.path("payload").get("label"), raw.path("payload").get("name"))
+                        .map(AssistantPlanSanitizer::text)
+                        .filter(title -> !title.isBlank())
+                        .findFirst()
+                        .orElseGet(() -> humanise(id)));
                 String note = text(raw.get("note"));
                 if (!note.isBlank()) {
                     action.put("note", note);
@@ -279,62 +279,25 @@ final class AssistantPlanSanitizer {
         if (payload == null || !payload.isObject()) {
             return "missing payload";
         }
-        for (String field : required(kind)) {
+        for (String field : REQUIRED_FIELDS.getOrDefault(kind, List.of())) {
             if (isBlank(payload.get(field))) {
                 return "missing " + field;
             }
         }
-        if ("create_screen".equals(kind)) {
-            String screenType = payload.path("type").asText("static");
-            if ("combine".equalsIgnoreCase(screenType) || "combined".equalsIgnoreCase(screenType)) {
-                JsonNode comps = payload.get("comps");
-                if (comps == null || !comps.isArray() || comps.isEmpty()) {
-                    return "combined screen without components";
-                }
-                for (JsonNode comp : comps) {
-                    String componentType = comp.path("type").asText("");
-                    if (!Set.of("add", "edit-single", "view-single", "dataset", "dashboard",
-                            "screen", "lookup", "user").contains(componentType)) {
-                        return "combined screen with an invalid component";
-                    }
-                    if (!"user".equals(componentType) && isBlank(comp.get("targetRef"))) {
-                        return "combined screen component without a target";
-                    }
-                }
-            } else if (!payload.path("content").isTextual()) {
-                return "screen without a template";
-            }
-        }
-        if ("add_section_item".equals(kind) && !payload.path("type").isTextual()) {
-            return "field without a type";
-        }
-        if ("add_screen_action".equals(kind)
-                && !"function".equals(payload.path("nextType").asText())
-                && isBlank(payload.get("targetRef"))) {
-            return "screen action without a target";
-        }
-        if ("add_navi_item".equals(kind)) {
-            String type = payload.path("type").asText();
-            if (Set.of("form", "form-single", "view-single", "dataset", "dashboard", "screen", "lookup")
-                    .contains(type) && isBlank(payload.get("targetRef"))) {
-                return "navigation item without a target";
-            }
-            if ("add_lambda_binding".equals(kind)) {
-                JsonNode binding = payload.get("binding");
-                if (binding == null || !binding.isObject()
-                        || isBlank(binding.get("name")) || isBlank(binding.get("type"))) {
-                    return "lambda binding without a name or type";
-                }
-            }
-            if ("create_email_template".equals(kind)
-                    && (isBlank(payload.get("name"))
-                        || isBlank(payload.get("subject"))
-                        || isBlank(payload.get("content")))) {
-                return "email template without required content";
-            }
-            if (Set.of("external", "internal", "lambda").contains(type) && isBlank(payload.get("url"))) {
-                return "navigation item without a URL";
-            }
+        String detail = switch (kind) {
+            case "create_screen" -> screenProblem(payload);
+            case "add_section_item" -> payload.path("type").isTextual() ? null : "field without a type";
+            case "add_screen_action" -> ("function".equals(payload.path("nextType").asText())
+                    || !isBlank(payload.get("targetRef"))) ? null : "screen action without a target";
+            case "add_navi_item" -> navigationProblem(payload);
+            case "add_lambda_binding" -> lambdaBindingProblem(payload);
+            case "create_email_template" -> (isBlank(payload.get("name"))
+                    || isBlank(payload.get("subject"))
+                    || isBlank(payload.get("content"))) ? "email template without required content" : null;
+            default -> null;
+        };
+        if (detail != null) {
+            return detail;
         }
         if (PATCH_ACTIONS.contains(kind)) {
             JsonNode patch = payload.get("patch");
@@ -345,116 +308,47 @@ final class AssistantPlanSanitizer {
         return null;
     }
 
-    private static List<String> required(String kind) {
-        switch (kind) {
-            case "create_form":
-                return List.of("title");
-            case "create_tab":
-                return List.of("formRef", "title");
-            case "update_tab":
-                return List.of("formRef", "tabRef");
-            case "remove_tab":
-                return List.of("formRef", "tabRef");
-            case "assign_section_to_tab":
-                return List.of("formRef", "sectionRef", "tabRef");
-            case "update_form":
-                return List.of("formRef");
-            case "add_section":
-                return List.of("formRef", "title");
-            case "update_section":
-                return List.of("formRef", "sectionRef");
-            case "add_section_item":
-                return List.of("formRef", "sectionRef", "label");
-            case "update_item":
-                return List.of("formRef", "itemRef");
-            case "remove_item":
-                return List.of("formRef", "itemRef");
-            case "remove_section":
-                return List.of("formRef", "sectionRef");
-            case "create_tier":
-                return List.of("formRef", "name");
-            case "update_tier":
-                return List.of("formRef", "tierRef");
-            case "remove_tier":
-                return List.of("formRef", "tierRef");
-            case "add_tier_action":
-                return List.of("formRef", "tierRef", "label", "action");
-            case "update_tier_action":
-            case "remove_tier_action":
-                return List.of("formRef", "tierRef", "actionRef");
-            case "create_dataset":
-                return List.of("title");
-            case "add_dataset_item":
-                return List.of("datasetRef", "label");
-            case "update_dataset_item":
-                return List.of("datasetRef", "itemRef");
-            case "remove_dataset_item":
-                return List.of("datasetRef", "itemRef");
-            case "add_dataset_action":
-                return List.of("datasetRef", "label", "action");
-            case "update_dataset_action":
-            case "remove_dataset_action":
-                return List.of("datasetRef", "actionRef");
-            case "add_dataset_filter":
-                return List.of("datasetRef", "label", "code", "formIdRef", "root", "prefix", "type");
-            case "update_dataset_filter":
-            case "remove_dataset_filter":
-                return List.of("datasetRef", "filterRef");
-            case "create_lookup":
-                return List.of("name");
-            case "update_lookup":
-                return List.of("lookupRef");
-            case "add_lookup_entry":
-                return List.of("lookupRef", "code", "name");
-            case "update_lookup_entry":
-            case "delete_lookup_entry":
-                return List.of("lookupRef", "entryRef");
-            case "create_dashboard":
-                return List.of("title");
-            case "add_chart":
-                return List.of("dashboardRef", "title", "type");
-            case "create_screen":
-                return List.of("title");
-            case "add_screen_action":
-                return List.of("screenRef", "label", "nextType");
-            case "update_screen_action":
-            case "remove_screen_action":
-                return List.of("screenRef", "actionRef");
-            case "update_screen":
-                return List.of("screenRef");
-            case "remove_screen":
-                return List.of("screenRef");
-            case "create_krypta_contract":
-                return List.of("name", "source");
-            case "create_lambda":
-                return List.of("name", "source");
-            case "update_lambda":
-            case "remove_lambda":
-                return List.of("lambdaRef");
-            case "add_lambda_binding":
-                return List.of("lambdaRef", "binding");
-            case "remove_lambda_binding":
-                return List.of("lambdaRef", "bindingRef");
-            case "create_email_template":
-                return List.of("name", "subject", "content");
-            case "update_email_template":
-            case "remove_email_template":
-                return List.of("emailTemplateRef");
-            case "create_navi_group":
-                return List.of("title");
-            case "update_navi_group":
-                return List.of("groupRef");
-            case "remove_navi_group":
-                return List.of("groupRef");
-            case "add_navi_item":
-                return List.of("groupRef", "title", "type");
-            case "update_navi_item":
-                return List.of("itemRef");
-            case "remove_navi_item":
-                return List.of("itemRef");
-            default:
-                return List.of();
+    private static String screenProblem(JsonNode payload) {
+        String screenType = payload.path("type").asText("static");
+        if (!"combine".equalsIgnoreCase(screenType) && !"combined".equalsIgnoreCase(screenType)) {
+            return payload.path("content").isTextual() ? null : "screen without a template";
         }
+        JsonNode comps = payload.get("comps");
+        if (comps == null || !comps.isArray() || comps.isEmpty()) {
+            return "combined screen without components";
+        }
+        for (JsonNode comp : comps) {
+            String componentType = comp.path("type").asText("");
+            if (!Set.of("add", "edit-single", "view-single", "dataset", "dashboard",
+                    "screen", "lookup", "user").contains(componentType)) {
+                return "combined screen with an invalid component";
+            }
+            if (!"user".equals(componentType) && isBlank(comp.get("targetRef"))) {
+                return "combined screen component without a target";
+            }
+        }
+        return null;
+    }
+
+    private static String navigationProblem(JsonNode payload) {
+        String type = payload.path("type").asText();
+        if (Set.of("form", "form-single", "view-single", "dataset", "dashboard", "screen", "lookup")
+                .contains(type) && isBlank(payload.get("targetRef"))) {
+            return "navigation item without a target";
+        }
+        if (Set.of("external", "internal", "lambda").contains(type) && isBlank(payload.get("url"))) {
+            return "navigation item without a URL";
+        }
+        return null;
+    }
+
+    private static String lambdaBindingProblem(JsonNode payload) {
+        JsonNode binding = payload.get("binding");
+        if (binding == null || !binding.isObject()
+                || isBlank(binding.get("name")) || isBlank(binding.get("type"))) {
+            return "lambda binding without a name or type";
+        }
+        return null;
     }
 
     /**

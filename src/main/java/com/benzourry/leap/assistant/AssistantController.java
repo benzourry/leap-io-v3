@@ -7,16 +7,19 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -64,12 +67,16 @@ public class AssistantController {
     public ResponseEntity<StreamingResponseBody> planStream(@PathVariable("appId") long appId,
                                                             @RequestBody AssistantDtos.PlanRequest request,
                                                             @CurrentUser UserPrincipal principal) {
-        AssistantDtos.PlanRequest resolved = resolveProfile(request, principal);
-        assistantService.checkRequest(resolved);
-        // Validate the model client before committing the streaming response.
-        assistantService.requireReady(resolved);
+        return planStream(appId, resolveProfile(request, principal));
+    }
 
-        StreamingResponseBody body = out -> assistantService.streamPlan(appId, resolved, out);
+    /** Builds the streaming response for an already resolved request. */
+    public ResponseEntity<StreamingResponseBody> planStream(long appId, AssistantDtos.PlanRequest request) {
+        assistantService.checkRequest(request);
+        // Validate the model client before committing the streaming response.
+        assistantService.requireReady(request);
+
+        StreamingResponseBody body = out -> assistantService.streamPlan(appId, request, out);
         return ResponseEntity.ok()
                 .contentType(TEXT)
                 .header(HttpHeaders.CACHE_CONTROL, "no-cache, no-transform")
@@ -81,16 +88,45 @@ public class AssistantController {
                 .body(body);
     }
 
-    public ResponseEntity<StreamingResponseBody> planStream(long appId, AssistantDtos.PlanRequest request) {
-        assistantService.checkRequest(request);
-        assistantService.requireReady(request);
-        StreamingResponseBody body = out -> assistantService.streamPlan(appId, request, out);
-        return ResponseEntity.ok()
-                .contentType(TEXT)
-                .header(HttpHeaders.CACHE_CONTROL, "no-cache, no-transform")
-                .header(HttpHeaders.CONTENT_ENCODING, "identity")
-                .header("X-Accel-Buffering", "no")
-                .body(body);
+    @GetMapping("/profiles")
+    @PreAuthorize("@authz.isDesigner()")
+    public List<AssistantDtos.ProfileResponse> listProfiles(@CurrentUser UserPrincipal principal) {
+        return profileService.list(principal.getEmail());
+    }
+
+    @PostMapping("/profiles")
+    @PreAuthorize("@authz.isDesigner()")
+    public AssistantDtos.ProfileResponse createProfile(@CurrentUser UserPrincipal principal,
+                                                       @RequestBody AssistantDtos.ProfileRequest request) {
+        return profileService.create(principal.getEmail(), request);
+    }
+
+    @PostMapping("/profiles/models")
+    @PreAuthorize("@authz.isDesigner()")
+    public List<String> listProfileModels(@CurrentUser UserPrincipal principal,
+                                          @RequestBody AssistantDtos.ProfileModelsRequest request) {
+        return profileService.listModels(principal.getEmail(), request);
+    }
+
+    @PutMapping("/profiles/{id}")
+    @PreAuthorize("@authz.isDesigner()")
+    public AssistantDtos.ProfileResponse updateProfile(@CurrentUser UserPrincipal principal,
+                                                       @PathVariable("id") long id,
+                                                       @RequestBody AssistantDtos.ProfileRequest request) {
+        return profileService.update(principal.getEmail(), id, request);
+    }
+
+    @DeleteMapping("/profiles/{id}")
+    @PreAuthorize("@authz.isDesigner()")
+    public void deleteProfile(@CurrentUser UserPrincipal principal, @PathVariable("id") long id) {
+        profileService.delete(principal.getEmail(), id);
+    }
+
+    @PutMapping("/profiles/{id}/select")
+    @PreAuthorize("@authz.isDesigner()")
+    public AssistantDtos.ProfileResponse selectProfile(@CurrentUser UserPrincipal principal,
+                                                       @PathVariable("id") long id) {
+        return profileService.select(principal.getEmail(), id);
     }
 
     private AssistantDtos.PlanRequest resolveProfile(AssistantDtos.PlanRequest request, UserPrincipal principal) {

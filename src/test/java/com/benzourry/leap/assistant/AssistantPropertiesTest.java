@@ -63,7 +63,7 @@ class AssistantPropertiesTest {
     @Test
     void rejectsRequestsThatCannotBeServed() {
         AssistantService service = new AssistantService(
-                new AssistantProperties(), new AssistantModelFactory(),
+                new AssistantProperties(), new AssistantModelFactory(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new com.fasterxml.jackson.databind.ObjectMapper(), mock(KeyValueRepository.class));
 
         assertThrowsIllegalArgument(() -> service.checkRequest(null));
@@ -82,7 +82,7 @@ class AssistantPropertiesTest {
     @Test
     void rejectsUnsupportedAndMalformedAndOversizedAttachments() {
         AssistantService service = new AssistantService(
-                new AssistantProperties(), new AssistantModelFactory(),
+                new AssistantProperties(), new AssistantModelFactory(new com.fasterxml.jackson.databind.ObjectMapper()),
                 new com.fasterxml.jackson.databind.ObjectMapper(), mock(KeyValueRepository.class));
 
         AssistantDtos.Attachment unsupported = new AssistantDtos.Attachment(

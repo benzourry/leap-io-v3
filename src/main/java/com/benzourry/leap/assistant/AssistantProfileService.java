@@ -66,10 +66,10 @@ public class AssistantProfileService {
     public AssistantDtos.ProfileResponse select(String email, long id) {
         String owner = normalizeEmail(email);
         AssistantProfile selected = ownedProfile(owner, id);
-        repository.findByUserEmailOrderByIdAsc(owner).forEach(profile -> {
-            profile.setSelected(profile.getId().equals(id));
-            repository.save(profile);
-        });
+        List<AssistantProfile> profiles = repository.findByUserEmailOrderByIdAsc(owner);
+        profiles.forEach(profile -> profile.setSelected(profile.getId().equals(id)));
+        repository.saveAll(profiles);
+        selected.setSelected(true);
         return response(selected);
     }
 
@@ -96,11 +96,9 @@ public class AssistantProfileService {
                 throw new IllegalArgumentException("Enter an API key to load models.");
             }
             AssistantProfile profile = ownedProfile(email, request.assistantId());
-            AssistantDtos.ModelSettings requested = modelFactory.normalize(
-                    new AssistantDtos.ModelSettings(request.apiBaseUrl(), "model", "validation-key"));
-            AssistantDtos.ModelSettings saved = modelFactory.normalize(
-                    new AssistantDtos.ModelSettings(profile.getApiBaseUrl(), "model", "validation-key"));
-            if (!requested.apiBaseUrl().equals(saved.apiBaseUrl())) {
+            String requestedBaseUrl = modelFactory.normalizeBaseUrl(request.apiBaseUrl());
+            String savedBaseUrl = modelFactory.normalizeBaseUrl(profile.getApiBaseUrl());
+            if (!requestedBaseUrl.equals(savedBaseUrl)) {
                 throw new IllegalArgumentException("Enter an API key for the changed API base URL.");
             }
             apiKey = credentialCipher.decrypt(profile.getEncryptedApiKey());
@@ -109,6 +107,11 @@ public class AssistantProfileService {
             throw new IllegalArgumentException("The API key contains unsupported characters.");
         }
         return modelFactory.normalize(new AssistantDtos.ModelSettings(request.apiBaseUrl(), "model", apiKey));
+    }
+
+    /** Loads the provider's model list for the entered provider settings or the saved profile. */
+    public List<String> listModels(String email, AssistantDtos.ProfileModelsRequest request) {
+        return modelFactory.listModels(modelLookupSettings(email, request));
     }
 
     private void apply(AssistantProfile profile, AssistantDtos.ProfileRequest request, boolean creating) {
@@ -127,11 +130,10 @@ public class AssistantProfileService {
             throw new IllegalArgumentException("Additional instructions must be 10,000 characters or fewer.");
         }
 
-        AssistantDtos.ModelSettings validated = modelFactory.normalize(
-                new AssistantDtos.ModelSettings(request.apiBaseUrl(), request.model(), "validation-key"));
+        String baseUrl = modelFactory.normalizeBaseUrl(request.apiBaseUrl());
         profile.setName(request.name().trim());
-        profile.setApiBaseUrl(validated.apiBaseUrl());
-        profile.setModel(validated.model());
+        profile.setApiBaseUrl(baseUrl);
+        profile.setModel(request.model().trim());
         profile.setAdditionalInstructions(request.additionalInstructions() == null
                 ? "" : request.additionalInstructions().trim());
         profile.setMaxActions(request.maxActions());
