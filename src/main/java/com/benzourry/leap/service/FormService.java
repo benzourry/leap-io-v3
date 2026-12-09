@@ -545,6 +545,7 @@ public class FormService {
 
     }
 
+    @CacheEvict(value = "formJsonSchema", key = "#formId")
     public Tab saveTab(long formId, Tab tab) {
         Form form = formRepository.getReferenceById(formId);
         tab.setForm(form);
@@ -555,6 +556,7 @@ public class FormService {
         return tabRepository.findByFormId(formId, pageable);
     }
 
+    @CacheEvict(value = "formJsonSchema", allEntries = true)
     public void removeTab(Long id) {
         tabRepository.deleteById(id);
     }
@@ -960,6 +962,7 @@ public class FormService {
         ArrayNode requiredProp = schemaObject.putArray("required");
 
         Map<String, Item> formItems = form.getItems();
+        boolean conditionalContainer = isConditionalContainer(form, section);
 
         // Define types that should be completely ignored in the schema
         Set<String> skippedTypes = Set.of("dataset", "screen", "speech", "imagePreview", "qr", "btn");
@@ -1098,15 +1101,32 @@ public class FormService {
                 boolean isRequired = item.getV() != null && item.getV().at("/required").asBoolean(false);
 
                 // Check if 'pre' condition exists and is not just empty whitespace
-                boolean hasPre = item.getPre() != null && !item.getPre().toString().trim().isEmpty();
+                boolean hasPre = StringUtils.hasText(item.getPre());
 
-                if (isRequired && !hasPre) {
+                if (isRequired && !hasPre && !conditionalContainer) {
                     requiredProp.add(itemCode);
                 }
             }
         }
 
         return schemaObject;
+    }
+
+    // A section (or its parent tab) with a prerequisite may be hidden, so its fields cannot be statically required
+    private static boolean isConditionalContainer(Form form, Section section) {
+        if (StringUtils.hasText(section.getPre())) {
+            return true;
+        }
+        // Tabs are not used by the simple layout, so tab.pre has no effect there
+        if ("simple".equals(form.getNav())) {
+            return false;
+        }
+        Long parent = section.getParent();
+        if (parent == null || parent <= 0) { // -1 / -999 are the head/bottom pseudo tabs
+            return false;
+        }
+        return form.getTabs().stream()
+                .anyMatch(tab -> parent.equals(tab.getId()) && StringUtils.hasText(tab.getPre()));
     }
 
     public static ObjectNode processFormattingSimple(Form form, Section section, ObjectMapper mapper) {
