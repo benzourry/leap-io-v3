@@ -1295,7 +1295,8 @@ public class AppService {
     public Map<String, Object> onceDone(Long appId, String email, Boolean val) {
         Map<String, Object> data;
 
-        User user = userRepository.findFirstByEmailAndAppId(email, appId).get();
+        User user = userRepository.findFirstByEmailAndAppId(email, appId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "email/appId", email + " / " + appId));
         user.setOnce(val);
         userRepository.save(user);
 

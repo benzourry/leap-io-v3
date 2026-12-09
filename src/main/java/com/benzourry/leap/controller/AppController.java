@@ -767,8 +767,9 @@ public class AppController {
                                         @RequestParam(value = "email", required = false) String email,
                                         @RequestParam("val") Boolean val){
         boolean isAnonymous = (principal == null);
-//        String email = isAnonymous ? null : principal.getEmail();
-        return appService.onceDone(appId, email, val);
+        // Trust the authenticated (possibly impersonated) principal over the client-supplied email.
+        String targetEmail = isAnonymous ? email : principal.getEmail();
+        return appService.onceDone(appId, targetEmail, val);
     }
 
     @PostMapping("/{appId}/remove-acc")

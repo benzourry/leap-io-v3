@@ -69,7 +69,7 @@ public class User extends BaseEntity {
     private String providerToken; // access_token dari provider
 
     @Column(name = "ONCE")
-    private Boolean once;
+    private Boolean once = false;
 
 
     public static User anonymous(){
