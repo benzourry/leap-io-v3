@@ -37,6 +37,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -990,30 +991,9 @@ public class LambdaService {
                             bindings.putMember("_log", loggerObj);
                         }
                         case "_live" -> {
-                            BiFunction<List<String>, String, Map<String, HttpResponse>> _pingPublish = (channels, msg) -> {
-                                Map<String, HttpResponse> responses = new HashMap<>();
-                                for (String c : channels) {
-                                    try {
-                                        String channelName = "app-" + lambda.getApp().getId() + "-" + c;
-                                        var httpPost = HttpRequest.newBuilder()
-                                                .uri(new URI(Constant.BROKER_BASE_HTTP + "/pass/" + channelName))
-                                                .POST(HttpRequest.BodyPublishers.ofString(
-                                                        MAPPER.writeValueAsString(Map.of("content", msg, "channel", c))
-                                                ))
-                                                .headers("Content-Type", "application/json; charset=UTF-8");
-                                        var response = HTTP_CLIENT.send(httpPost.build(), HttpResponse.BodyHandlers.ofString());
-                                        responses.put(c, response);
-                                    } catch (IOException | InterruptedException | URISyntaxException e) {
-                                        if (e instanceof InterruptedException) {
-                                            Thread.currentThread().interrupt();
-                                        }
-                                        String errorMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                                        throw new RuntimeException("Live ping failed: " + errorMsg, e);
-                                    }
-                                }
-                                return responses;
-                            };
-                            bindings.putMember("_live", Map.of("publish", _pingPublish));
+                            BiFunction<List<String>, String, Map<String, String>> _publish =
+                                    (channels, msg) -> publishLive(lambda.getTrailAppId(), channels, msg);
+                            bindings.putMember("_live", Map.of("publish", _publish));
                         }
                         case "lambda" -> { }
                         default -> {
@@ -1186,6 +1166,24 @@ public class LambdaService {
         }
 
         return v.toString();
+    }
+
+    /**
+     * Broadcasts {@code msg} to the same destinations the frontend listens on
+     * ({@code /app-<appId>-<channel>} in {@code $live$.watch()}), without an HTTP round trip.
+     */
+    Map<String, String> publishLive(Long appId, List<String> channels, String msg) {
+        SimpMessagingTemplate template = WsContext.getTemplate();
+        if (template == null) {
+            throw new IllegalStateException("Live messaging is not available");
+        }
+        Map<String, String> destinations = new HashMap<>();
+        for (String channel : channels) {
+            String destination = "/app-" + appId + "-" + channel;
+            template.convertAndSend(destination, msg == null ? "" : msg);
+            destinations.put(channel, destination);
+        }
+        return destinations;
     }
 
     private String getFormData(Map<String, Object> m) {
