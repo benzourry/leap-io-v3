@@ -15,6 +15,8 @@ import com.fasterxml.jackson.datatype.hibernate7.Hibernate7Module;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.web.config.EnableSpringDataWebSupport;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.GenericHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -43,9 +45,33 @@ public class JsonConfig {
                 objectMapper.enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
                 MappingJackson2HttpMessageConverter jsonConverter = new JsonResponseAwareJsonMessageConverter();
                 jsonConverter.setObjectMapper(objectMapper);
-                converters.add(0, jsonConverter);
+                // Replace the default JSON converter in place instead of prepending it.
+                // Prepending puts Jackson ahead of StringHttpMessageConverter/ByteArrayHttpMessageConverter,
+                // so every String body gets JSON-encoded (e.g. the tokens CognaService writes through
+                // ResponseBodyEmitter arrive as "token" instead of token).
+                converters.add(indexOfJsonConverter(converters), jsonConverter);
             }
         };
+    }
+
+    /**
+     * Position of the first converter that writes a plain object as {@code application/json}, i.e. where
+     * the auto-configured Jackson converter sits in the list. Read-only JSON converters (such as Spring
+     * Data's projection converter) cannot write and are skipped.
+     */
+    private static int indexOfJsonConverter(List<HttpMessageConverter<?>> converters) {
+        for (int i = 0; i < converters.size(); i++) {
+            HttpMessageConverter<?> converter = converters.get(i);
+            if (converter instanceof GenericHttpMessageConverter<?> generic) {
+                if (generic.canWrite(Object.class, Object.class, MediaType.APPLICATION_JSON)) {
+                    return i;
+                }
+            }
+            else if (converter.canWrite(Object.class, MediaType.APPLICATION_JSON)) {
+                return i;
+            }
+        }
+        return converters.size();
     }
 
     /* For JSONMixin */

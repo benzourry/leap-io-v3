@@ -7,6 +7,7 @@ import com.benzourry.leap.model.User;
 import com.benzourry.leap.repository.AppRepository;
 import com.benzourry.leap.repository.KeyValueRepository;
 import com.benzourry.leap.repository.UserRepository;
+import com.benzourry.leap.security.AppEmailPolicy;
 import com.benzourry.leap.security.UserPrincipal;
 import com.benzourry.leap.security.oauth2.user.OAuth2UserInfo;
 import com.benzourry.leap.security.oauth2.user.OAuth2UserInfoFactory;
@@ -88,6 +89,7 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
          * **/
         HttpServletRequest request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
         Long appId = null;
+        App targetApp = null;
 
         if (request.getAttribute(HttpSessionOAuth2AuthorizationRequestRepository.APP_ID_ATTRIBUTE) != null) {
             appId = Long.parseLong(request.getAttribute(HttpSessionOAuth2AuthorizationRequestRepository.APP_ID_ATTRIBUTE).toString());
@@ -98,8 +100,8 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
         }else{
             // IF xda dlm session, try check appPath dlm request. If ada load app n dptkan id
             if (request.getParameter("appPath")!=null){
-                App app = appService.findByKey(request.getParameter("appPath"));
-                appId = app.getId();
+                targetApp = appService.findByKey(request.getParameter("appPath"));
+                appId = targetApp.getId();
             }
         }
 
@@ -120,6 +122,15 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
                 if (!match){
                     throw new AuthenticationServiceException("User not allowed to login as Creator : " + email);
                 }
+            }
+        } else if (appId != null){
+            // Same rule for every OAuth2/OIDC registration (google, azuread, github, custom, ...)
+            if (targetApp == null) {
+                targetApp = appRepository.findById(appId).orElse(null);
+            }
+            if (!AppEmailPolicy.isAllowed(targetApp, email)) {
+                throw new OAuth2AuthenticationProcessingException(
+                        "Email " + email + " is not allowed to access this application.");
             }
         }
 

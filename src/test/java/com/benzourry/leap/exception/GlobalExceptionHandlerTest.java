@@ -22,6 +22,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void mapsBadRequestTo400() {
+        ResponseEntity<Map<String, Object>> response = handler.handleBadRequest(
+                new BadRequestException("Email someone@example.com is not allowed for this application"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("BadRequestException", response.getBody().get("error"));
+        assertEquals("Email someone@example.com is not allowed for this application",
+                response.getBody().get("message"));
+    }
+
+    @Test
     void keepsUnexpectedFailuresAs500() {
         ResponseEntity<Map<String, Object>> response = handler.handleAllOtherExceptions(
                 new IllegalStateException("boom"));

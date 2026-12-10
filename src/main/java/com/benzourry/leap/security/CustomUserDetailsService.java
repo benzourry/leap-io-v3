@@ -2,7 +2,9 @@ package com.benzourry.leap.security;
 
 
 import com.benzourry.leap.exception.ResourceNotFoundException;
+import com.benzourry.leap.model.App;
 import com.benzourry.leap.model.User;
+import com.benzourry.leap.repository.AppRepository;
 import com.benzourry.leap.repository.KeyValueRepository;
 import com.benzourry.leap.repository.UserRepository;
 import org.springframework.security.authentication.AuthenticationServiceException;
@@ -28,9 +30,13 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     final KeyValueRepository keyValueRepository;
 
-    public CustomUserDetailsService(UserRepository userRepository, KeyValueRepository keyValueRepository) {
+    final AppRepository appRepository;
+
+    public CustomUserDetailsService(UserRepository userRepository, KeyValueRepository keyValueRepository,
+                                    AppRepository appRepository) {
         this.userRepository = userRepository;
         this.keyValueRepository = keyValueRepository;
+        this.appRepository = appRepository;
     }
 
     @Override
@@ -67,6 +73,11 @@ public class CustomUserDetailsService implements UserDetailsService {
                 if (!match){
                     throw new AuthenticationServiceException("User not allowed to login as Creator : " + email);
                 }
+            }
+        } else if (appId != null){
+            App app = appRepository.findById(appId).orElse(null);
+            if (!AppEmailPolicy.isAllowed(app, email)){
+                throw new AuthenticationServiceException("Email " + email + " is not allowed to access this application.");
             }
         }
 

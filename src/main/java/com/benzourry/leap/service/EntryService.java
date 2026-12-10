@@ -2756,13 +2756,66 @@ public class EntryService {
 //            form = formService.findFormById(formId);
 //        }
 
-        try (Stream<Entry> entryStream = entryRepository.findByFormId(formId, form.isLive())) {
-            entryStream.forEach(e -> {
-                entryRepository.saveAndFlush(updateApprover(e, e.getEmail()));
-                this.entityManager.detach(e);
-            });
+        final List<String> errors = new ArrayList<>();
+        final AtomicInteger total = new AtomicInteger();
+
+        forEachWritableBatch(formId, form.isLive(), e -> {
+            total.getAndIncrement();
+            try {
+                updateApprover(e, e.getEmail());
+                return true;
+            } catch (Exception ex) {
+                logger.error("UPDATE APPROVER ALL TIER:" + ex.getMessage() + ":" + e.getId());
+                errors.add(e.getId() + ": " + ex.getMessage());
+                return false;
+            }
+        });
+
+        data.put("total", total.get());
+        data.put("errorCount", errors.size());
+        data.put("errorLog", errors);
+        data.put("success", errors.isEmpty());
+
+        if (!errors.isEmpty()) {
+            TenantLogger.error(form.getAppId(),"form", form.getId(),"Update approver for all tier completed with errors: " + errors.size() + " out of " + total.get() + " entries. Error details: " + errors);
         }
+
         return CompletableFuture.completedFuture(data);
+    }
+
+    private static final int APPROVER_UPDATE_BATCH_SIZE = 200;
+
+    /**
+     * Process entries of a form in batches of writable entities.
+     * <p>
+     * Entries returned by {@link com.benzourry.leap.repository.EntryRepository#findByFormId(Long, Boolean)}
+     * are loaded READ-ONLY, hence their collections (e.g. {@code approver}) are immutable and flushing a
+     * modification throws "Immutable collection was modified". Bulk approver updates must therefore re-load
+     * the entries as writable entities, batch by batch, to keep the persistence context small.
+     *
+     * @param update returns {@code true} if the entry was updated and must be persisted
+     */
+    private void forEachWritableBatch(Long formId, boolean live, Predicate<Entry> update) {
+        int page = 0;
+        List<Long> ids;
+        do {
+            ids = entryRepository.findIdsByFormId(formId, live, PageRequest.of(page++, APPROVER_UPDATE_BATCH_SIZE));
+            if (ids.isEmpty()) {
+                break;
+            }
+
+            List<Entry> batch = entryRepository.findAllByIdInWithPrev(ids);
+            List<Entry> updated = new ArrayList<>(batch.size());
+            for (Entry e : batch) {
+                if (update.test(e)) {
+                    updated.add(e);
+                }
+            }
+
+            entryRepository.saveAll(updated);
+            entityManager.flush();
+            entityManager.clear();
+        } while (ids.size() == APPROVER_UPDATE_BATCH_SIZE);
     }
 
 
@@ -2790,33 +2843,31 @@ public class EntryService {
         final AtomicInteger errorsTotal = new AtomicInteger();
         final AtomicInteger notEmptyTotal = new AtomicInteger();
 
-        try (Stream<Entry> entryStream = entryRepository.findByFormId(formId, form.isLive())) {
-            entryStream.forEach(e -> {
+        forEachWritableBatch(formId, form.isLive(), e -> {
+            entryTotal.getAndIncrement();
 
-                entryTotal.getAndIncrement();
+            try {
+                if (e.getApproval().get(tierId) == null || updateApproved) {
 
-                try {
-                    if (e.getApproval().get(tierId) == null || updateApproved) {
+                    updateApprover(e, e.getEmail());
+                    successTotal.getAndIncrement();
 
-                        entryRepository.saveAndFlush(updateApprover(e, e.getEmail()));
-                        successTotal.getAndIncrement();
-
-                        if (e.getApproval().get(tierId) != null) {
-                            notEmptyTotal.getAndIncrement();
-                        }
-                    } else {
+                    if (e.getApproval().get(tierId) != null) {
                         notEmptyTotal.getAndIncrement();
                     }
-                } catch (Exception ex) {
-
-                    logger.error("BULK UPDATE APPROVER:" + ex.getMessage() + ":" + e.getId());
-                    errors.add(e.getId() + ": " + ex.getMessage());
-                    errorsTotal.getAndIncrement();
+                    return true;
+                } else {
+                    notEmptyTotal.getAndIncrement();
+                    return false;
                 }
+            } catch (Exception ex) {
 
-                this.entityManager.detach(e);
-            });
-        }
+                logger.error("BULK UPDATE APPROVER:" + ex.getMessage() + ":" + e.getId());
+                errors.add(e.getId() + ": " + ex.getMessage());
+                errorsTotal.getAndIncrement();
+                return false;
+            }
+        });
 
         data.put("total", entryTotal.get());
         data.put("successCount", successTotal.get());
@@ -5408,7 +5459,10 @@ public class EntryService {
     // itemList is ModelPicker/Lookup item that use dataset with the form
     // entryDataNode is the data Node
 
-    @Transactional(readOnly = true)
+    // Writes entries (approver + data), so it must NOT be read-only: in a read-only transaction
+    // Hibernate marks loaded entities read-only and flushing a modified collection throws
+    // "Immutable collection was modified" (Hibernate 7).
+    @Transactional
     public void resyncEntryData(Set<Item> itemList, String refCol, JsonNode entryDataNode) {
 
         for (Item item : itemList) {

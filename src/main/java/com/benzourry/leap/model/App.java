@@ -1,5 +1,6 @@
 package com.benzourry.leap.model;
 
+import com.benzourry.leap.security.AppEmailPolicy;
 import com.benzourry.leap.utility.Helper;
 import com.benzourry.leap.utility.StringListToStringConverter;
 import com.benzourry.leap.utility.audit.AuditableMetaEntity;
@@ -217,6 +218,9 @@ public class App extends AuditableMetaEntity implements Serializable, Trailable 
             if (this.x.has("welcomeText")) {
                 data.put("welcomeText", Helper.optimizeJs(this.x.get("welcomeText").asText()));
             }
+
+            // Server-side only; do not publish the sign-in allow list to app clients
+            data.remove(AppEmailPolicy.KEY);
 
             String json = Helper.MAPPER.writeValueAsString(data);
             this.cachedX = Helper.encodeBase64(json, '@');

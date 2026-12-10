@@ -45,6 +45,21 @@ public interface EntryRepository extends JpaRepository<Entry, Long>, JpaSpecific
     })
     Stream<Entry> findByFormId(@Param("formId") Long formId, @Param("live") Boolean live);
 
+    /**
+     * Ids only, for bulk WRITE operations.
+     * Entities returned by {@link #findByFormId(Long, Boolean)} are read-only, so their collections are
+     * immutable and cannot be modified (Hibernate 7: "Immutable collection was modified").
+     * Always re-load the entries as writable entities before updating them.
+     */
+    @Query(value = "select e.id from Entry e where e.form.id = :formId and e.deleted = false and (e.live = :live) order by e.id")
+    @QueryHints(value = {
+            @QueryHint(name = HINT_CACHEABLE, value = "false")
+    })
+    List<Long> findIdsByFormId(@Param("formId") Long formId, @Param("live") Boolean live, Pageable pageable);
+
+    @Query(value = "select e from Entry e left join fetch e.prevEntry where e.id in :ids")
+    List<Entry> findAllByIdInWithPrev(@Param("ids") List<Long> ids);
+
     @Query(value = "select e from Entry e where e.form.id = :formId and json_value(e.data,:path) = :value and e.deleted = false and (e.live = :live)")
     @QueryHints(value = {
 //            @QueryHint(name = HINT_FETCH_SIZE, value = "" + Integer.MIN_VALUE),

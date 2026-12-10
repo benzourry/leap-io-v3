@@ -1,10 +1,12 @@
 package com.benzourry.leap.service;
 
 import com.benzourry.leap.config.Constant;
+import com.benzourry.leap.exception.BadRequestException;
 import com.benzourry.leap.exception.ResourceNotFoundException;
 import com.benzourry.leap.filter.AppFilter;
 import com.benzourry.leap.model.*;
 import com.benzourry.leap.repository.*;
+import com.benzourry.leap.security.AppEmailPolicy;
 import com.benzourry.leap.security.AuthorizationLogic;
 import com.benzourry.leap.utility.Helper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -625,6 +627,13 @@ public class AppService {
     public Map<String, Object> regUserBulk(List<Long> groups, Long appId, String emaillist, Boolean autoReg, List<String> tags) {
         Map<String, Object> data = new HashMap<>();
         if (!emaillist.isBlank()) {
+
+            App app = appRepository.findById(appId)
+                    .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
+
+            // Validate the whole batch first so a rejected invitation does not leave a partial import
+            List<String[]> entries = new ArrayList<>();
+            List<String> disallowed = new ArrayList<>();
             Arrays.asList(emaillist.split(",")).forEach(em -> {
                 String[] splitted = em.split("\\|");
                 String email = splitted[0].trim();
@@ -633,9 +642,20 @@ public class AppService {
                     name = splitted[1].trim();
                 }
                 if (!email.isBlank()) {
-                    regUser(groups, appId, email, null, name, autoReg, tags);
+                    if (AppEmailPolicy.isAllowed(app, email)) {
+                        entries.add(new String[]{email, name});
+                    } else {
+                        disallowed.add(email);
+                    }
                 }
             });
+
+            if (!disallowed.isEmpty()) {
+                throw new BadRequestException("These emails are not allowed for this application: "
+                        + String.join(", ", disallowed));
+            }
+
+            entries.forEach(entry -> regUser(groups, appId, entry[0], null, entry[1], autoReg, tags));
             data.put("success", true);
             data.put("message", "Users successfully added");
         } else {
@@ -654,7 +674,13 @@ public class AppService {
             email = email.trim();
         }
 
-        App app = appRepository.getReferenceById(appId);
+        App app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResourceNotFoundException("App", "id", appId));
+
+        if (!AppEmailPolicy.isAllowed(app, email)) {
+            throw new BadRequestException("Email " + email + " is not allowed for this application");
+        }
+
         final boolean fAutoReg = app.getEmail().contains(email) || autoReg;
 
         Optional<User> userOpt = userRepository.findFirstByEmailAndAppId(email, appId);
@@ -1395,6 +1421,8 @@ public class AppService {
         targetApp.setLive(false);
         targetApp.setReviewStatus(null);
         targetApp.setReviewReason(null);
+        // A clone must not inherit the source app's sign-in email restriction
+        targetApp.setX(AppEmailPolicy.withoutRestriction(targetApp.getX()));
 
         App newApp = appRepository.save(targetApp);
 
@@ -1570,6 +1598,8 @@ public class AppService {
         // source, target, exclude
         BeanUtils.copyProperties(sourceApp, targetApp, "id", "appPath", "appDomain", "title", "description", "email",
                 "group", "folders", "live", "reviewStatus", "reviewReason");
+        // A clone/import must not inherit the source app's sign-in email restriction
+        targetApp.setX(AppEmailPolicy.withoutRestriction(targetApp.getX()));
         if (sourceApp.getFolders() != null) {
             targetApp.setFolders(new ArrayList<>(sourceApp.getFolders()));
         }

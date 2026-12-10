@@ -1074,7 +1074,7 @@ public class LookupService {
     }
 
 //    @Async("asyncExec") // async will hide the exception from being thrown
-    @Transactional(readOnly = true) //why read only???readonly should still work
+    @Transactional // must be writable: resyncEntryData() saves entries (read-only tx = immutable collections)
     public void bulkResyncEntryData_lookup(Long lookupId, String oriRefCol, HttpServletRequest parameter) throws IOException, InterruptedException {
 
         Set<Item> itemList = new HashSet<>(itemRepository.findByDatasourceId(lookupId));

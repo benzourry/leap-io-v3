@@ -57,6 +57,10 @@ import static com.benzourry.leap.utility.Helper.writeWithCsvBeanWriter;
 public class CognaController {
 
     private static final Logger logger = LoggerFactory.getLogger(CognaController.class);
+
+    /** Cogna prompt streams carry plain UTF-8 tokens (see {@link CognaService#_prompt}). */
+    private static final MediaType TEXT_UTF8 = new MediaType("text", "plain", StandardCharsets.UTF_8);
+
     public final CognaService cognaService;
 
     public final EntryAttachmentRepository entryAttachmentRepository;
@@ -246,7 +250,7 @@ public class CognaController {
         // Terpaksa pake sseemitter, StreamingResponseBody not working here. More study and inspection is needed
         ResponseBodyEmitter emitter = new ResponseBodyEmitter ();
         cognaService.prompt(id, promptObj,emitter,promptObj.email());
-        return CompletableFuture.completedFuture(new ResponseEntity(emitter, HttpStatus.OK));
+        return CompletableFuture.completedFuture(streamEntity(emitter));
     }
 
 //    @Async
@@ -260,7 +264,20 @@ public class CognaController {
         //        Terpaksa pake sseemitter, StreamingResponseBody not working here. More study and inspection is needed
         ResponseBodyEmitter emitter = new ResponseBodyEmitter ();
         cognaService.prompt(id, new CognaService.PromptObj(promptStr,null,email,Map.of(),true),emitter,email);
-        return CompletableFuture.completedFuture(new ResponseEntity(emitter, HttpStatus.OK));
+        return CompletableFuture.completedFuture(streamEntity(emitter));
+    }
+
+    /**
+     * Declaring the stream as UTF-8 text keeps the emitted tokens raw (instead of being
+     * JSON-quoted by a JSON converter) and stops server compression from buffering them.
+     */
+    private static ResponseEntity<ResponseBodyEmitter> streamEntity(ResponseBodyEmitter emitter) {
+        return ResponseEntity.ok()
+                .contentType(TEXT_UTF8)
+                .header(HttpHeaders.CACHE_CONTROL, "no-cache, no-transform")
+                .header(HttpHeaders.CONTENT_ENCODING, "identity")
+                .header("X-Accel-Buffering", "no")
+                .body(emitter);
     }
 
     @GetMapping("/get-formatter/{formId}")
@@ -678,7 +695,7 @@ public class CognaController {
         }
 
         @PostMapping("/{code}/stream-prompt")
-        public CompletableFuture<ResponseEntity<StreamingResponseBody>> streamPrompt(@PathVariable("code") String code,
+        public CompletableFuture<ResponseEntity<ResponseBodyEmitter>> streamPrompt(@PathVariable("code") String code,
                                                                                     @RequestBody CognaService.PromptObj promptObj,
                                                                                      HttpServletRequest req,
                                                                                      HttpServletResponse res,
@@ -686,7 +703,7 @@ public class CognaController {
             ResponseBodyEmitter emitter = new ResponseBodyEmitter ();
             cognaService.promptByCode(code, promptObj, emitter, promptObj.email());
 
-            return CompletableFuture.completedFuture(new ResponseEntity(emitter, HttpStatus.OK));
+            return CompletableFuture.completedFuture(streamEntity(emitter));
         }
 //
 //        @RequestMapping(value = "{code}/{action}/cache", method = {RequestMethod.GET,RequestMethod.POST})
