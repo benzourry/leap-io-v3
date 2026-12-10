@@ -96,12 +96,6 @@ public class AssistantController {
     @PreAuthorize("@authz.isDesigner()")
     public Map<String, String> complete(@RequestBody AssistantDtos.CompletionRequest request,
                                         @CurrentUser UserPrincipal principal) {
-        if (request == null) {
-            throw new IllegalArgumentException("Add the code around the cursor to complete.");
-        }
-        if (principal == null) {
-            throw new IllegalArgumentException("An authenticated user is required to complete code.");
-        }
         return Map.of("text", assistantService.complete(
                 request, profileService.modelSettings(principal.getEmail(), null)));
     }

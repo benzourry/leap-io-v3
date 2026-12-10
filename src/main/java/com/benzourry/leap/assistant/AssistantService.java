@@ -134,8 +134,6 @@ public class AssistantService {
         }
         result.put("enabled", true);
         result.put("streaming", true);
-        // Lets the code editor hide its AI button on deployments that turned completion off.
-        result.put("completion", properties.isCompletionEnabled());
         return result;
     }
 
@@ -372,9 +370,6 @@ public class AssistantService {
      */
     public String complete(AssistantDtos.CompletionRequest request, AssistantDtos.ModelSettings settings) {
         requireCompletionEnabled();
-        if (request == null) {
-            throw new IllegalArgumentException("There is no code around the cursor to complete.");
-        }
         String prefix = tail(request.prefix(), properties.getCompletionPrefixChars());
         String suffix = head(request.suffix(), properties.getCompletionSuffixChars());
         if (prefix.isBlank() && suffix.isBlank()) {

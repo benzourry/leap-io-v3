@@ -565,7 +565,7 @@ final class AssistantPrompts {
                 and will accept your text with Tab or discard it with Escape.
 
                 ## What the editor accepts
-                The editor holds one of three languages:
+                The editor holds one of four languages:
 
                 - javascript: field and form scripts. Helpers are `$http$`, `$post$`, `$web$.get`,
                   `$endpoint$`, `$update$`, `$upload$`, `$updateLookup$`, `$merge$`, `$loadjs$`,
