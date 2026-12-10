@@ -74,16 +74,31 @@ public class AssistantProfileService {
     }
 
     public AssistantDtos.PlanRequest withProfile(AssistantDtos.PlanRequest request, String email) {
-        AssistantProfile profile = request.assistantId() == null
+        AssistantProfile profile = resolve(email, request.assistantId());
+        return new AssistantDtos.PlanRequest(request.prompt(), request.history(), request.context(),
+                settingsOf(profile), profile.getId(), profile.getAdditionalInstructions(),
+                profile.getMaxActions(), request.attachments());
+    }
+
+    /**
+     * Credentials for a user-initiated model call that is not a plan, such as the code editor's
+     * inline completion. Uses the selected profile when {@code assistantId} is null.
+     */
+    public AssistantDtos.ModelSettings modelSettings(String email, Long assistantId) {
+        return settingsOf(resolve(email, assistantId));
+    }
+
+    private AssistantProfile resolve(String email, Long assistantId) {
+        return assistantId == null
                 ? repository.findFirstByUserEmailAndSelectedTrue(normalizeEmail(email))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Select an assistant in your developer profile first."))
-                : ownedProfile(email, request.assistantId());
-        AssistantDtos.ModelSettings settings = new AssistantDtos.ModelSettings(
+                : ownedProfile(email, assistantId);
+    }
+
+    private AssistantDtos.ModelSettings settingsOf(AssistantProfile profile) {
+        return new AssistantDtos.ModelSettings(
                 profile.getApiBaseUrl(), profile.getModel(), credentialCipher.decrypt(profile.getEncryptedApiKey()));
-        return new AssistantDtos.PlanRequest(request.prompt(), request.history(), request.context(), settings,
-                profile.getId(), profile.getAdditionalInstructions(), profile.getMaxActions(),
-                request.attachments());
     }
 
     AssistantDtos.ModelSettings modelLookupSettings(String email, AssistantDtos.ProfileModelsRequest request) {

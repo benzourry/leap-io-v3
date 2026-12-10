@@ -159,6 +159,38 @@ class AssistantControllerTest {
     }
 
     @Test
+    void completeResolvesTheSelectedProfileAndReturnsInsertableText() throws Exception {
+        when(profileService.modelSettings("creator@example.com", null))
+                .thenReturn(new AssistantDtos.ModelSettings("https://api.example.com/v1", "test-model", "test-key"));
+        when(service.complete(any(), any())).thenReturn("  .subscribe(res => {})");
+
+        mvc.perform(post("/api/assistant/complete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"prefix\":\"$http$('/api/leave', \",\"suffix\":\")\",\"lang\":\"javascript\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value("  .subscribe(res => {})"));
+
+        ArgumentCaptor<AssistantDtos.CompletionRequest> captor =
+                ArgumentCaptor.forClass(AssistantDtos.CompletionRequest.class);
+        verify(service).complete(captor.capture(), any());
+        assertEquals("$http$('/api/leave', ", captor.getValue().prefix());
+        assertEquals(")", captor.getValue().suffix());
+        assertEquals("javascript", captor.getValue().lang());
+    }
+
+    @Test
+    void completeWithoutASelectedAssistantAnswersNotFound() throws Exception {
+        when(profileService.modelSettings("creator@example.com", null))
+                .thenThrow(new org.springframework.web.server.ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Select an assistant in your developer profile first."));
+
+        mvc.perform(post("/api/assistant/complete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"prefix\":\"x\",\"suffix\":\"\",\"lang\":\"javascript\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void profileEndpointsStayUnderTheAssistantControllerRoutes() throws Exception {
         when(profileService.list("creator@example.com")).thenReturn(List.of(profileResponse(true)));
         when(profileService.listModels(eq("creator@example.com"), any())).thenReturn(List.of("model-a"));

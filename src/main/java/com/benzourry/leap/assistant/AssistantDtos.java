@@ -38,6 +38,15 @@ public final class AssistantDtos {
     public record Attachment(String name, String mimeType, String dataBase64) {
     }
 
+    /**
+     * Body for {@code POST /assistant/complete}: the code around the caret, used for the inline
+     * (ghost text) suggestion in the code editor. {@code lang} is the editor mode
+     * (javascript, json, html or lambda).
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record CompletionRequest(String prefix, String suffix, String lang) {
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record ProfileRequest(String name,
                                  String apiBaseUrl,

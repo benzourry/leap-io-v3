@@ -88,6 +88,24 @@ public class AssistantController {
                 .body(body);
     }
 
+    /**
+     * Inline suggestion for the code editor, inserted at the caret when the creator accepts it.
+     * Returns {@code {"text": "..."}}; an empty string means "nothing to suggest".
+     */
+    @PostMapping(value = "/complete", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("@authz.isDesigner()")
+    public Map<String, String> complete(@RequestBody AssistantDtos.CompletionRequest request,
+                                        @CurrentUser UserPrincipal principal) {
+        if (request == null) {
+            throw new IllegalArgumentException("Add the code around the cursor to complete.");
+        }
+        if (principal == null) {
+            throw new IllegalArgumentException("An authenticated user is required to complete code.");
+        }
+        return Map.of("text", assistantService.complete(
+                request, profileService.modelSettings(principal.getEmail(), null)));
+    }
+
     @GetMapping("/profiles")
     @PreAuthorize("@authz.isDesigner()")
     public List<AssistantDtos.ProfileResponse> listProfiles(@CurrentUser UserPrincipal principal) {

@@ -173,13 +173,18 @@ public class AssistantModelFactory {
     }
 
     ChatModel createChatModel(AssistantDtos.ModelSettings settings, String responseFormat) {
+        return createChatModel(settings, responseFormat, Duration.ofMinutes(10));
+    }
+
+    /** Inline completion needs a short deadline: a slow answer is worse than no answer. */
+    ChatModel createChatModel(AssistantDtos.ModelSettings settings, String responseFormat, Duration timeout) {
         return OpenAiChatModel.builder()
                 .apiKey(settings.apiKey())
                 .baseUrl(settings.apiBaseUrl())
                 .modelName(settings.model())
                 .temperature(0.0)
                 .responseFormat(responseFormat)
-                .timeout(Duration.ofMinutes(10))
+                .timeout(timeout)
                 .build();
     }
 

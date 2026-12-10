@@ -35,6 +35,18 @@ public class AssistantProperties {
     /** Upper bound for a single streaming call before the request is abandoned. */
     private int streamTimeoutSeconds = 240;
 
+    /** Enables the code editor's inline (ghost text) completion. */
+    private boolean completionEnabled = true;
+
+    /** Characters kept before the caret; longer prefixes are dropped from the front. */
+    private int completionPrefixChars = 2000;
+
+    /** Characters kept after the caret; longer suffixes are dropped from the end. */
+    private int completionSuffixChars = 400;
+
+    /** A completion that takes longer than this is useless to the person typing. */
+    private int completionTimeoutSeconds = 20;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -89,5 +101,37 @@ public class AssistantProperties {
 
     public void setStreamTimeoutSeconds(int streamTimeoutSeconds) {
         this.streamTimeoutSeconds = streamTimeoutSeconds;
+    }
+
+    public boolean isCompletionEnabled() {
+        return completionEnabled;
+    }
+
+    public void setCompletionEnabled(boolean completionEnabled) {
+        this.completionEnabled = completionEnabled;
+    }
+
+    public int getCompletionPrefixChars() {
+        return completionPrefixChars;
+    }
+
+    public void setCompletionPrefixChars(int completionPrefixChars) {
+        this.completionPrefixChars = completionPrefixChars;
+    }
+
+    public int getCompletionSuffixChars() {
+        return completionSuffixChars;
+    }
+
+    public void setCompletionSuffixChars(int completionSuffixChars) {
+        this.completionSuffixChars = completionSuffixChars;
+    }
+
+    public int getCompletionTimeoutSeconds() {
+        return completionTimeoutSeconds;
+    }
+
+    public void setCompletionTimeoutSeconds(int completionTimeoutSeconds) {
+        this.completionTimeoutSeconds = completionTimeoutSeconds;
     }
 }

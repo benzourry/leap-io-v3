@@ -40,6 +40,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -133,6 +134,8 @@ public class AssistantService {
         }
         result.put("enabled", true);
         result.put("streaming", true);
+        // Lets the code editor hide its AI button on deployments that turned completion off.
+        result.put("completion", properties.isCompletionEnabled());
         return result;
     }
 
@@ -356,7 +359,91 @@ public class AssistantService {
         }
     }
 
+    // ------------------------------------------------------------- completion
+
+    /**
+     * Short inline suggestion for the code editor.
+     *
+     * <p>Deliberately not routed through {@link #plan}: there is no plan to sanitise here, the
+     * request has no history or attachments, and a slow answer is worthless, so the call gets its
+     * own deadline.</p>
+     *
+     * @return the text to insert at the caret, or an empty string when nothing is worth suggesting
+     */
+    public String complete(AssistantDtos.CompletionRequest request, AssistantDtos.ModelSettings settings) {
+        requireCompletionEnabled();
+        if (request == null) {
+            throw new IllegalArgumentException("There is no code around the cursor to complete.");
+        }
+        String prefix = tail(request.prefix(), properties.getCompletionPrefixChars());
+        String suffix = head(request.suffix(), properties.getCompletionSuffixChars());
+        if (prefix.isBlank() && suffix.isBlank()) {
+            throw new IllegalArgumentException("There is no code around the cursor to complete.");
+        }
+
+        AssistantDtos.ModelSettings normalized = modelFactory.normalize(settings);
+        ChatRequest modelRequest = ChatRequest.builder()
+                .messages(List.of(
+                        SystemMessage.from(AssistantPrompts.completionSystemPrompt(properties)),
+                        UserMessage.from(AssistantPrompts.completionUserPrompt(
+                                prefix, suffix, request.lang()))))
+                .build();
+
+        String answer;
+        try {
+            answer = modelFactory
+                    .createChatModel(normalized, null,
+                            Duration.ofSeconds(Math.max(1, properties.getCompletionTimeoutSeconds())))
+                    .chat(modelRequest)
+                    .aiMessage()
+                    .text();
+        } catch (RuntimeException e) {
+            throw new AssistantUnavailableException(
+                    "The assistant model failed: " + rootMessage(e), e);
+        }
+        return AssistantPrompts.cleanCompletion(answer);
+    }
+
     // ----------------------------------------------------------------- helpers
+
+    /** Keeps the end of the text before the caret, which is what a completion needs. */
+    static String tail(String text, int limit) {
+        if (text == null) {
+            return "";
+        }
+        if (limit <= 0 || text.length() <= limit) {
+            return text;
+        }
+        int from = text.length() - limit;
+        // Never start on a low surrogate: a lone half would make the provider reject the request.
+        if (Character.isLowSurrogate(text.charAt(from))) {
+            from++;
+        }
+        return text.substring(from);
+    }
+
+    /** Keeps the start of the text after the caret. */
+    static String head(String text, int limit) {
+        if (text == null) {
+            return "";
+        }
+        if (limit <= 0 || text.length() <= limit) {
+            return text;
+        }
+        int to = limit;
+        if (Character.isHighSurrogate(text.charAt(to - 1))) {
+            to--;
+        }
+        return text.substring(0, to);
+    }
+
+    private void requireCompletionEnabled() {
+        requireEnabled();
+        if (!properties.isCompletionEnabled()) {
+            throw new AssistantUnavailableException(
+                    "Inline completion is switched off (leap.assistant.completion-enabled=false).");
+        }
+    }
 
     private String buildSystemPrompt(boolean streaming) {
         String actionSchema = keyValueRepository.getValue("platform", "ai_assistant_action_schema").orElse(null);

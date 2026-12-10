@@ -544,6 +544,106 @@ final class AssistantPrompts {
                 + "Your previous answer was not valid JSON. Answer now with the JSON object only.\n";
     }
 
+    // ------------------------------------------------------------- completion
+
+    /** Longest suggestion accepted from the model; anything longer is not an inline completion. */
+    static final int MAX_COMPLETION_CHARS = 400;
+
+    /** How many lines a suggestion may span before it is cut back. */
+    static final int MAX_COMPLETION_LINES = 3;
+
+    /**
+     * Prompt for the code editor's inline suggestion. This is a plain chat prompt rather than a
+     * fill-in-the-middle request because the creators' providers are arbitrary OpenAI-compatible
+     * endpoints, most of which ignore the {@code suffix} field.
+     */
+    static String completionSystemPrompt(AssistantProperties props) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("""
+                You complete code inside the LEAP Design code editor, the way a pair programmer
+                finishes the line somebody is typing. The creator pressed a shortcut at the cursor
+                and will accept your text with Tab or discard it with Escape.
+
+                ## What the editor accepts
+                The editor holds one of three languages:
+
+                - javascript: field and form scripts. Helpers are `$http$`, `$post$`, `$web$.get`,
+                  `$endpoint$`, `$update$`, `$upload$`, `$updateLookup$`, `$merge$`, `$loadjs$`,
+                  `$live$.watch`, `$live$.publish`, `$digest$`, `$toast$`, `$q$`, `$base$`,
+                  `$baseApi$`, `$baseUrl$`, and the callbacks `onInit`, `onSave`, `onSubmit`,
+                  `onView`. Bindings look like `$.#{field-code}`, `$prev$.#{field-code}`, `$user$`,
+                  `$this$`, `$conf$`, `$param$`.
+                - lambda: server-side javascript. Globals are `_param`, `_request`, `_response`,
+                  `_out.put("key", value)`, `print(...)`, and `_export` for library members.
+                - html: templates using the directives `<x-if $="...">`, `<x-else-if $="...">`,
+                  `<x-else/>`, `<x-foreach $="item of list">`, `<x-for $="i=0;i<n;i++">`,
+                  `<x-markdown>`.
+                - json: plain configuration objects.
+
+                ## Rules
+                - Continue from the cursor. Respect the indentation and quote style already there.
+                - Never repeat the text before the cursor; emit only what comes next.
+                - Prefer the editor's own helpers over inventing new APIs.
+                - Keep it short: this is a suggestion, not a lesson.
+                """);
+        if (!props.getExtraInstructions().isBlank()) {
+            sb.append("\n## House conventions\n").append(props.getExtraInstructions().trim()).append('\n');
+        }
+        sb.append("""
+
+                ## Response format
+                Reply with the text to insert at the cursor and nothing else: no explanation, no
+                markdown fences, no line numbers, no repetition of the surrounding code. At most
+                three lines. If nothing sensible can be suggested, reply with an empty string.
+                """);
+        return sb.toString();
+    }
+
+    /** Marks the caret inside {@link #completionUserPrompt}. Must match the frontend contract. */
+    static final String CURSOR_MARKER = "<<<CURSOR>>>";
+
+    static String completionUserPrompt(String prefix, String suffix, String lang) {
+        return "Language: " + (lang == null || lang.isBlank() ? "javascript" : lang) + "\n\n"
+                + "<<<PRECEDING\n" + (prefix == null ? "" : prefix) + "\n"
+                + CURSOR_MARKER + "\n"
+                + (suffix == null ? "" : suffix) + "\n<<<FOLLOWING";
+    }
+
+    /**
+     * Turns a model answer into insertable text: drops fenced blocks and echoed markers, and bounds
+     * the result so a runaway answer cannot paste a page into the editor.
+     */
+    static String cleanCompletion(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.replace("\r\n", "\n").trim();
+        if (text.startsWith("```")) {
+            int firstBreak = text.indexOf('\n');
+            text = firstBreak < 0 ? "" : text.substring(firstBreak + 1);
+            int fence = text.lastIndexOf("```");
+            if (fence >= 0) {
+                text = text.substring(0, fence);
+            }
+            text = text.trim();
+        }
+        for (String marker : List.of(CURSOR_MARKER, "<<<PRECEDING", "<<<FOLLOWING")) {
+            if (text.startsWith(marker)) {
+                text = text.substring(marker.length()).replaceFirst("^\\s*\\n", "");
+            }
+        }
+        text = text.stripTrailing();
+        if (text.isBlank()) {
+            return "";
+        }
+
+        String[] lines = text.split("\n", -1);
+        if (lines.length > MAX_COMPLETION_LINES) {
+            text = String.join("\n", List.of(lines).subList(0, MAX_COMPLETION_LINES)).stripTrailing();
+        }
+        return text.length() <= MAX_COMPLETION_CHARS ? text : text.substring(0, MAX_COMPLETION_CHARS);
+    }
+
     private static String history(AssistantDtos.PlanRequest request, AssistantProperties props) {
         if (request == null || request.history() == null || request.history().isEmpty()) {
             return "";
