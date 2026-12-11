@@ -38,6 +38,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.web.util.UriUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -239,8 +240,14 @@ class LogoutCorsTest {
             security.doFilter(callback, callbackResponse, new MockFilterChain());
 
             assertEquals(HttpStatus.FOUND.value(), callbackResponse.getStatus());
-            assertTrue(callbackResponse.getRedirectedUrl().startsWith("http://localhost:4200/"));
-            assertTrue(callbackResponse.getRedirectedUrl().contains("error="));
+            String redirect = callbackResponse.getRedirectedUrl();
+            assertTrue(redirect.startsWith("http://localhost:4200/"));
+            // The failure redirect must stay a valid HTTP request target: encoded code, no "[...]".
+            assertFalse(redirect.contains("["), redirect);
+            assertFalse(redirect.contains("]"), redirect);
+            assertFalse(redirect.contains(" "), redirect);
+            assertTrue(redirect.startsWith("http://localhost:4200/?error=access_denied"), redirect);
+            assertEquals("/", UriComponentsBuilder.fromUriString(redirect).build().getFragment(), redirect);
             assertEquals("runtime", callback.getAttribute(AuthCookieUtils.CLIENT_CONTEXT_ATTRIBUTE));
             assertEquals("42", callback.getAttribute(HttpSessionOAuth2AuthorizationRequestRepository.APP_ID_ATTRIBUTE));
             HttpSessionOAuth2AuthorizationRequestRepository repository = context.getBean(HttpSessionOAuth2AuthorizationRequestRepository.class);
@@ -310,7 +317,11 @@ class LogoutCorsTest {
             excludeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
                     pattern = "com\\.benzourry\\.leap\\.security\\.oauth2\\.(?!HttpSessionOAuth2AuthorizationRequestRepository$).*"))
     static class StartupTestDependencies {
-        @Bean AppProperties appProperties() { return new AppProperties(); }
+        @Bean AppProperties appProperties() {
+            AppProperties properties = new AppProperties();
+            properties.getOauth2().authorizedRedirectUris(List.of("http://localhost:**", "http://localhost:**/#/**"));
+            return properties;
+        }
         @Bean AuthorizedOriginPolicy originPolicy(AppProperties properties) { return new AuthorizedOriginPolicy(properties); }
         @Bean OriginValidationFilter originValidationFilter(AuthorizedOriginPolicy policy) { return new OriginValidationFilter(policy); }
         @Bean TokenProvider tokenProvider() { return mock(TokenProvider.class); }

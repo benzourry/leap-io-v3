@@ -12,6 +12,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.concurrent.CountDownLatch;
@@ -67,11 +68,14 @@ class HttpSessionOAuth2AuthorizationRequestRepositoryTest {
     }
 
     @Test
-    void expiresPendingRequestsAfterThreeMinutes() {
+    void expiresPendingRequestsAfterTheirLifetime() {
         MockHttpSession session = new MockHttpSession();
         save(session, "designer", "creator-state", "-1", "https://designer.example/#/");
+        HttpSessionOAuth2AuthorizationRequestRepository stillPending =
+                new HttpSessionOAuth2AuthorizationRequestRepository(Clock.fixed(NOW.plus(Duration.ofMinutes(10)), ZoneOffset.UTC));
+        assertNotNull(stillPending.loadAuthorizationRequest(callback(session, "creator-state")));
         HttpSessionOAuth2AuthorizationRequestRepository expired =
-                new HttpSessionOAuth2AuthorizationRequestRepository(Clock.fixed(NOW.plusSeconds(180), ZoneOffset.UTC));
+                new HttpSessionOAuth2AuthorizationRequestRepository(Clock.fixed(NOW.plus(Duration.ofMinutes(15)), ZoneOffset.UTC));
         MockHttpServletRequest callback = callback(session, "creator-state");
         assertNull(expired.removeAuthorizationRequest(callback, new MockHttpServletResponse()));
         assertTrue(expired.getRedirectUri(callback).isEmpty());

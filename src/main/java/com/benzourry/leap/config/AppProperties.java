@@ -33,6 +33,7 @@ public class AppProperties {
 
     public static final class OAuth2 {
         private List<String> authorizedRedirectUris = new ArrayList<>();
+        private String failureRedirectUri = "/";
 
         public List<String> getAuthorizedRedirectUris() {
             return authorizedRedirectUris;
@@ -40,6 +41,23 @@ public class AppProperties {
 
         public OAuth2 authorizedRedirectUris(List<String> authorizedRedirectUris) {
             this.authorizedRedirectUris = authorizedRedirectUris;
+            return this;
+        }
+
+        /**
+         * Where a failed authorization is sent when the originating redirect URI is unknown
+         * or not authorized. Defaults to the SPA root, which resolves the error code itself.
+         */
+        public String getFailureRedirectUri() {
+            return failureRedirectUri;
+        }
+
+        public void setFailureRedirectUri(String failureRedirectUri) {
+            this.failureRedirectUri = failureRedirectUri;
+        }
+
+        public OAuth2 failureRedirectUri(String failureRedirectUri) {
+            this.failureRedirectUri = failureRedirectUri;
             return this;
         }
     }

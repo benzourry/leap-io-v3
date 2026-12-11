@@ -23,7 +23,7 @@ public class HttpSessionOAuth2AuthorizationRequestRepository implements Authoriz
     public static final String APP_ID_ATTRIBUTE = HttpSessionOAuth2AuthorizationRequestRepository.class.getName() + ".appId";
     private static final String SESSION_ATTRIBUTE = HttpSessionOAuth2AuthorizationRequestRepository.class.getName() + ".pending";
     private static final String CONSUMED_ATTRIBUTE = HttpSessionOAuth2AuthorizationRequestRepository.class.getName() + ".consumed";
-    private static final Duration REQUEST_LIFETIME = Duration.ofMinutes(3);
+    private static final Duration REQUEST_LIFETIME = Duration.ofMinutes(15);
     private static final int MAX_PENDING_REQUESTS = 32;
 
     private final Clock clock;
