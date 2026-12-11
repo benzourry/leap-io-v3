@@ -769,7 +769,8 @@ public class AppController {
         boolean isAnonymous = (principal == null);
         // Trust the authenticated (possibly impersonated) principal over the client-supplied email.
         String targetEmail = isAnonymous ? email : principal.getEmail();
-        return appService.onceDone(appId, targetEmail, val);
+        Long targetUserId = isAnonymous ? null : principal.getId();
+        return appService.onceDone(appId, targetUserId, targetEmail, val);
     }
 
     @PostMapping("/{appId}/remove-acc")

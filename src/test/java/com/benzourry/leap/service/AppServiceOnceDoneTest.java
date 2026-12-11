@@ -15,6 +15,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -93,6 +94,36 @@ class AppServiceOnceDoneTest {
         when(appUserRepository.findByUserIdAndStatus(7L, "approved")).thenReturn(List.of());
 
         Map<String, Object> result = appService.onceDone(3L, "member@example.com", true);
+
+        assertTrue((Boolean) result.get("once"));
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void prefersThePrincipalsOwnRowOverTheEmailLookup() {
+        User appRow = new User();
+        appRow.setId(99L);
+        appRow.setEmail("member@example.com");
+        appRow.setAppId(3L);
+
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.findFirstByEmailAndAppId("member@example.com", 3L)).thenReturn(Optional.of(appRow));
+        when(appUserRepository.findByUserIdAndStatus(7L, "approved")).thenReturn(List.of());
+
+        Map<String, Object> result = appService.onceDone(3L, 7L, "member@example.com", true);
+
+        assertTrue((Boolean) result.get("once"));
+        verify(userRepository).save(user);
+        verify(userRepository, never()).save(appRow);
+    }
+
+    @Test
+    void fallsBackToTheEmailLookupWhenThePrincipalRowIsMissing() {
+        when(userRepository.findById(7L)).thenReturn(Optional.empty());
+        when(userRepository.findFirstByEmailAndAppId("member@example.com", 3L)).thenReturn(Optional.of(user));
+        when(appUserRepository.findByUserIdAndStatus(7L, "approved")).thenReturn(List.of());
+
+        Map<String, Object> result = appService.onceDone(3L, 7L, "member@example.com", true);
 
         assertTrue((Boolean) result.get("once"));
         verify(userRepository).save(user);

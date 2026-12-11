@@ -30,13 +30,13 @@ class AppControllerOnceDoneTest {
 
         controller.onceDone(3L, principal, "someone-else@example.com", true);
 
-        verify(appService).onceDone(3L, "member@example.com", true);
+        verify(appService).onceDone(3L, 7L, "member@example.com", true);
     }
 
     @Test
     void keepsSupportingAnonymousCallersWithoutAPrincipal() {
         controller.onceDone(3L, null, "guest@example.com", true);
 
-        verify(appService).onceDone(3L, "guest@example.com", true);
+        verify(appService).onceDone(3L, null, "guest@example.com", true);
     }
 }

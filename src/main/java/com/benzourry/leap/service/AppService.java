@@ -1319,9 +1319,15 @@ public class AppService {
     }
 
     public Map<String, Object> onceDone(Long appId, String email, Boolean val) {
+        return onceDone(appId, null, email, val);
+    }
+
+    public Map<String, Object> onceDone(Long appId, Long userId, String email, Boolean val) {
         Map<String, Object> data;
 
-        User user = userRepository.findFirstByEmailAndAppId(email, appId)
+        // /user/me reads the principal's own row, so prefer it here to keep both endpoints in sync.
+        User user = (userId == null ? Optional.<User>empty() : userRepository.findById(userId))
+                .or(() -> userRepository.findFirstByEmailAndAppId(email, appId))
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email/appId", email + " / " + appId));
         user.setOnce(val);
         userRepository.save(user);
